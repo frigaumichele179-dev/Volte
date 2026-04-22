@@ -1,7 +1,7 @@
-import { useState, useMemo, useRef } from "react";
+import { useState, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import { useApp } from "@/lib/auth-theme-context";
-import { MOCK_CHATS, MOCK_USERS, MOCK_STORIES, MOCK_STREAMS } from "@/lib/mock-data";
+import { MOCK_CHATS, MOCK_USERS, MOCK_STORIES } from "@/lib/mock-data";
 import { 
   MessageCircle, 
   PlaySquare, 
@@ -14,7 +14,6 @@ import {
   Sun,
   Moon,
   Video,
-  Link as LinkIcon,
   Camera
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -22,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { motion, AnimatePresence } from "framer-motion";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 type Tab = "chat" | "stories" | "live" | "contacts";
 
@@ -31,8 +29,6 @@ export default function Home() {
   const [, setLocation] = useLocation();
   const [activeTab, setActiveTab] = useState<Tab>("chat");
   const [searchQuery, setSearchQuery] = useState("");
-  const [liveLink, setLiveLink] = useState("");
-  const [isLinkDialogOpen, setIsLinkDialogOpen] = useState(false);
 
   const [stories, setStories] = useState(MOCK_STORIES);
 
@@ -42,14 +38,6 @@ export default function Home() {
   const handleLogout = () => {
     logout();
     setLocation("/login");
-  };
-
-  const handlePlayLink = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!liveLink.trim()) return;
-    const encoded = encodeURIComponent(liveLink);
-    setLocation(`/live/link?url=${encoded}`);
-    setIsLinkDialogOpen(false);
   };
 
   const handleStoryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -227,85 +215,40 @@ export default function Home() {
   };
 
   const renderLive = () => {
-    const filteredStreams = MOCK_STREAMS.filter(stream => {
-      const streamer = MOCK_USERS.find(u => u.id === stream.userId);
-      const matchTitle = stream.title.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchStreamer = streamer?.name.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchTitle || matchStreamer;
-    });
-
     return (
       <div className="p-4 flex flex-col gap-6 bg-background h-full overflow-y-auto">
-        <div className="flex gap-2">
-          <Button 
-            onClick={() => setLocation("/live/camera")}
-            className="flex-1 h-14 bg-primary hover:bg-primary/90 text-primary-foreground text-lg font-bold rounded-2xl neon-glow-sm"
-          >
-            <Radio className="w-5 h-5 mr-2" />
-            VAI LIVE
+        <div
+          onClick={() => setLocation("/live")}
+          className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-primary/30 via-primary/10 to-background border border-primary/30 p-6 cursor-pointer active:scale-[0.99] transition-transform shadow-sm"
+        >
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-primary flex items-center justify-center neon-glow-sm shrink-0">
+              <Radio className="w-7 h-7 text-primary-foreground" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 mb-1">
+                <h3 className="font-bold text-lg text-foreground">Stanza Live</h3>
+                <span className="px-1.5 py-0.5 bg-red-500 text-white text-[10px] font-bold uppercase rounded animate-pulse">
+                  Live
+                </span>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Una sola diretta condivisa con tutti. Entra per guardare o avvia la tua trasmissione.
+              </p>
+            </div>
+          </div>
+          <Button className="w-full mt-5 h-12 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-2xl">
+            Entra nella diretta
           </Button>
-          <Dialog open={isLinkDialogOpen} onOpenChange={setIsLinkDialogOpen}>
-            <DialogTrigger asChild>
-              <Button variant="outline" className="h-14 w-14 rounded-2xl shrink-0 border-border">
-                <LinkIcon className="w-5 h-5 text-foreground" />
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-md bg-card border-border">
-              <DialogHeader>
-                <DialogTitle className="text-foreground">Riproduci Video</DialogTitle>
-              </DialogHeader>
-              <form onSubmit={handlePlayLink} className="flex flex-col gap-4 mt-4">
-                <Input 
-                  placeholder="Incolla un URL di YouTube, Vimeo, Twitch o video..." 
-                  value={liveLink}
-                  onChange={e => setLiveLink(e.target.value)}
-                  className="bg-background border-border"
-                />
-                <Button type="submit" className="w-full bg-primary text-primary-foreground">Apri Video</Button>
-              </form>
-            </DialogContent>
-          </Dialog>
         </div>
 
-        <div>
-          <h3 className="font-semibold text-lg text-foreground mb-4 flex items-center gap-2">
-            Ora in diretta
-            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-          </h3>
-          
-          <div className="flex flex-col gap-4">
-            {filteredStreams.map(stream => {
-              const streamer = MOCK_USERS.find(u => u.id === stream.userId);
-              return (
-                <Link key={stream.id} href={`/live/${stream.id}`}>
-                  <div className="relative w-full aspect-video rounded-2xl overflow-hidden cursor-pointer group bg-muted shadow-sm">
-                    <img src={stream.thumbnailUrl} className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-700" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
-                    
-                    <div className="absolute top-3 left-3 flex items-center gap-2">
-                      <span className="px-2 py-0.5 bg-red-500 text-white text-[10px] font-bold uppercase rounded flex items-center gap-1 shadow-lg">
-                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                        Live
-                      </span>
-                      <span className="px-2 py-0.5 bg-black/60 backdrop-blur-md text-white text-[10px] font-bold rounded shadow-lg">
-                        👁️ {stream.viewers}
-                      </span>
-                    </div>
-
-                    <div className="absolute bottom-3 left-3 right-3">
-                      <h4 className="text-white font-bold text-lg mb-2 drop-shadow-md">{stream.title}</h4>
-                      <div className="flex items-center gap-2">
-                        <Avatar className="w-8 h-8 border border-white/20">
-                          <AvatarImage src={streamer?.avatar} />
-                        </Avatar>
-                        <span className="text-sm font-medium text-white/90">{streamer?.name}</span>
-                      </div>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
+        <div className="rounded-2xl border border-border bg-card p-4">
+          <h4 className="font-semibold text-sm text-foreground mb-2">Come funziona</h4>
+          <ul className="text-sm text-muted-foreground space-y-1.5 list-disc pl-5">
+            <li>Tutti vedono lo stesso player.</li>
+            <li>Incolla un link YouTube, Vimeo, Twitch o un video .mp4 per trasmettere.</li>
+            <li>Commenti ed emoji volanti in tempo reale.</li>
+          </ul>
         </div>
       </div>
     );
@@ -368,7 +311,7 @@ export default function Home() {
           <h1 className="text-xl font-bold tracking-tight text-foreground">Volte</h1>
           
           <div className="flex items-center gap-4">
-            <Link href="/live/camera">
+            <Link href="/live">
               <button className="text-muted-foreground hover:text-foreground transition-colors relative group">
                 <Video className="w-6 h-6" />
                 <div className="absolute inset-0 rounded-full group-hover:neon-glow-sm opacity-0 group-hover:opacity-100 transition-opacity" />

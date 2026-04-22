@@ -40,8 +40,8 @@ function Router() {
       <Route path="/stories/:id">
         {(params) => <ProtectedRoute component={StoryView} id={params.id} />}
       </Route>
-      <Route path="/live/:id">
-        {(params) => <ProtectedRoute component={LiveView} id={params.id} />}
+      <Route path="/live">
+        {() => <ProtectedRoute component={LiveView} />}
       </Route>
       <Route component={NotFound} />
     </Switch>
