@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, ReactNode } from "react
 import { supabase, isSupabaseConfigured } from "./supabase";
 
 export type Theme = "green" | "pink" | "blue";
+export type ThemeMode = "light" | "dark";
 
 export type User = {
   id: string;
@@ -13,7 +14,9 @@ export type User = {
 interface AppContextType {
   user: User | null;
   theme: Theme;
+  themeMode: ThemeMode;
   setTheme: (theme: Theme) => void;
+  setThemeMode: (mode: ThemeMode) => void;
   loginAsGuest: () => void;
   logout: () => void;
 }
@@ -23,12 +26,19 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [theme, setTheme] = useState<Theme>("green");
+  const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
 
   useEffect(() => {
-    // Load theme
+    // Load theme color
     const savedTheme = localStorage.getItem("volte-theme") as Theme;
     if (savedTheme && ["green", "pink", "blue"].includes(savedTheme)) {
       setTheme(savedTheme);
+    }
+    
+    // Load theme mode
+    const savedMode = localStorage.getItem("volte-theme-mode") as ThemeMode;
+    if (savedMode && ["light", "dark"].includes(savedMode)) {
+      setThemeMode(savedMode);
     }
 
     // Load mock user
@@ -47,6 +57,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.documentElement.removeAttribute("data-theme");
     }
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem("volte-theme-mode", themeMode);
+    if (themeMode === "dark") {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+  }, [themeMode]);
 
   const loginAsGuest = () => {
     const guestUser: User = {
@@ -68,7 +87,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AppContext.Provider value={{ user, theme, setTheme, loginAsGuest, logout }}>
+    <AppContext.Provider value={{ user, theme, themeMode, setTheme, setThemeMode, loginAsGuest, logout }}>
       {children}
     </AppContext.Provider>
   );
@@ -81,3 +100,4 @@ export function useApp() {
   }
   return context;
 }
+

@@ -50,6 +50,43 @@
 }
 
 :root {
+  --background: 60 10% 98%; /* Off-white/cream */
+  --foreground: 0 0% 10%;
+  
+  --card: 0 0% 100%;
+  --card-foreground: 0 0% 10%;
+  --card-border: 0 0% 90%;
+  
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 10%;
+  --popover-border: 0 0% 90%;
+  
+  --primary: 142 70% 45%;
+  --primary-foreground: 0 0% 100%;
+  
+  --secondary: 0 0% 96%;
+  --secondary-foreground: 0 0% 10%;
+  
+  --muted: 0 0% 96%;
+  --muted-foreground: 0 0% 45%;
+  
+  --accent: 142 70% 45%;
+  --accent-foreground: 0 0% 100%;
+  
+  --destructive: 0 100% 50%;
+  --destructive-foreground: 0 0% 100%;
+  
+  --border: 0 0% 90%;
+  --input: 0 0% 90%;
+  --ring: 142 70% 45%;
+  
+  --radius: 1rem;
+  --app-font-sans: 'Inter', sans-serif;
+  --app-font-serif: Georgia, serif;
+  --app-font-mono: Menlo, monospace;
+}
+
+.dark {
   --background: 0 0% 0%; /* Pure AMOLED Black */
   --foreground: 0 0% 100%;
   
@@ -80,11 +117,6 @@
   --border: 0 0% 12%;
   --input: 0 0% 12%;
   --ring: 110 100% 54%;
-  
-  --radius: 1rem;
-  --app-font-sans: 'Inter', sans-serif;
-  --app-font-serif: Georgia, serif;
-  --app-font-mono: Menlo, monospace;
 }
 
 :root[data-theme="pink"] {
