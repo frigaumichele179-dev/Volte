@@ -1,0 +1,50 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "ZQ3OMAAzzmq2RBJA8-N2d"
+uri = "file://artifacts/volte/public/images/avatar1.png"
+type = "image"
+title = "Neon portrait young woman"
+
+[[generated]]
+id = "iQ2jb19aGWCgq-DwzA0vb"
+uri = "file://artifacts/volte/public/images/avatar2.png"
+type = "image"
+title = "Neon portrait young man"
+
+[[generated]]
+id = "9gJOx0ru3tQwfHMhfLL4-"
+uri = "file://artifacts/volte/public/images/avatar3.png"
+type = "image"
+title = "Abstract neon face"
+
+[[generated]]
+id = "w9SFyN_XvhmcpckISwGJ0"
+uri = "file://artifacts/volte/public/images/avatar4.png"
+type = "image"
+title = "Neon youth portrait"
+
+[[generated]]
+id = "WgCta3d6D7xfQ2Q08WNu6"
+uri = "file://artifacts/volte/public/images/story1.png"
+type = "image"
+title = "Abstract neon shapes"
+
+[[generated]]
+id = "dcaNB3GlkUsCvMzXpp7iR"
+uri = "file://artifacts/volte/public/images/story2.png"
+type = "image"
+title = "Cyberpunk city street"
+
+[[generated]]
+id = "w6xtlPrr22nmFHU8n_V1s"
+uri = "file://artifacts/volte/public/images/live1.png"
+type = "image"
+title = "DJ mixing desk"
+
+[[generated]]
+id = "0G_M8FEGa-U_rbcehN9AG"
+uri = "file://artifacts/volte/public/images/live2.png"
+type = "image"
+title = "Gaming setup RGB"

@@ -5,18 +5,33 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as
   | string
   | undefined;
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+const isValidHttpUrl = (value: string | undefined): value is string => {
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+export const isSupabaseConfigured =
+  isValidHttpUrl(supabaseUrl) && Boolean(supabaseAnonKey);
 
 let client: SupabaseClient | null = null;
 
 if (isSupabaseConfigured) {
-  client = createClient(supabaseUrl as string, supabaseAnonKey as string, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
+  try {
+    client = createClient(supabaseUrl as string, supabaseAnonKey as string, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    });
+  } catch {
+    client = null;
+  }
 }
 
 export const supabase = client;
