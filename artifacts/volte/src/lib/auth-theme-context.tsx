@@ -15,9 +15,13 @@ interface AppContextType {
   user: User | null;
   theme: Theme;
   themeMode: ThemeMode;
+  blockedIds: string[];
   setTheme: (theme: Theme) => void;
   setThemeMode: (mode: ThemeMode) => void;
   updateUserAvatar: (avatar: string) => void;
+  blockUser: (id: string) => void;
+  unblockUser: (id: string) => void;
+  isBlocked: (id: string) => boolean;
   loginAsGuest: () => void;
   logout: () => void;
 }
@@ -28,6 +32,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [theme, setTheme] = useState<Theme>("green");
   const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
+  const [blockedIds, setBlockedIds] = useState<string[]>([]);
 
   useEffect(() => {
     // Load theme color
@@ -49,7 +54,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setUser(JSON.parse(savedUser));
       } catch (e) {}
     }
+
+    // Load blocked ids
+    const savedBlocked = localStorage.getItem("volte-blocked");
+    if (savedBlocked) {
+      try {
+        const parsed = JSON.parse(savedBlocked);
+        if (Array.isArray(parsed)) setBlockedIds(parsed);
+      } catch (e) {}
+    }
   }, []);
+
+  const persistBlocked = (ids: string[]) => {
+    setBlockedIds(ids);
+    localStorage.setItem("volte-blocked", JSON.stringify(ids));
+  };
+
+  const blockUser = (id: string) => {
+    if (blockedIds.includes(id)) return;
+    persistBlocked([...blockedIds, id]);
+  };
+  const unblockUser = (id: string) => {
+    persistBlocked(blockedIds.filter((b) => b !== id));
+  };
+  const isBlocked = (id: string) => blockedIds.includes(id);
 
   useEffect(() => {
     localStorage.setItem("volte-theme", theme);
@@ -97,7 +125,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AppContext.Provider value={{ user, theme, themeMode, setTheme, setThemeMode, loginAsGuest, logout }}>
+    <AppContext.Provider value={{ user, theme, themeMode, blockedIds, setTheme, setThemeMode, updateUserAvatar, blockUser, unblockUser, isBlocked, loginAsGuest, logout }}>
       {children}
     </AppContext.Provider>
   );

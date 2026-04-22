@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { MOCK_USERS, MOCK_CHATS } from "@/lib/mock-data";
 import { useApp } from "@/lib/auth-theme-context";
-import { ChevronLeft, Send, CheckCheck, Paperclip, FileText, Camera, Video as VideoIcon, X, Mic, Square, Trash2, Play, Pause } from "lucide-react";
+import { ChevronLeft, Send, CheckCheck, Paperclip, FileText, Camera, Video as VideoIcon, X, Mic, Square, Trash2, Play, Pause, MoreVertical, Ban } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -10,7 +10,7 @@ import { subscribeToConversation, broadcastMessage } from "@/lib/realtime";
 
 export default function ChatView({ id }: { id: string }) {
   const [, setLocation] = useLocation();
-  const { user } = useApp();
+  const { user, blockUser, unblockUser, isBlocked } = useApp();
   const chat = MOCK_CHATS.find((c) => c.id === id);
   const [messages, setMessages] = useState(chat?.messages || []);
   const [inputText, setInputText] = useState("");
@@ -386,9 +386,45 @@ export default function ChatView({ id }: { id: string }) {
         <div className="flex-1 overflow-hidden cursor-pointer active:opacity-80">
           <h2 className="font-semibold text-[16px] truncate text-foreground leading-tight">{chatName}</h2>
           <p className="text-[13px] text-muted-foreground truncate leading-tight">
-            {chat.isGroup ? chat.participants.length + " membri" : "Online"}
+            {otherUserId && isBlocked(otherUserId)
+              ? "Bloccato"
+              : chat.isGroup
+              ? chat.participants.length + " membri"
+              : "Online"}
           </p>
         </div>
+        {!chat.isGroup && otherUserId && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="icon" className="rounded-full text-muted-foreground hover:text-foreground">
+                <MoreVertical className="w-5 h-5" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-56 p-1 rounded-xl border-border bg-card">
+              {isBlocked(otherUserId) ? (
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start font-normal h-11 text-foreground hover:bg-muted"
+                  onClick={() => unblockUser(otherUserId)}
+                >
+                  <Ban className="w-4 h-4 mr-3 text-primary" /> Sblocca {chatName}
+                </Button>
+              ) : (
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start font-normal h-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => {
+                    if (confirm(`Bloccare ${chatName}? Non riceverai più i suoi messaggi.`)) {
+                      blockUser(otherUserId);
+                    }
+                  }}
+                >
+                  <Ban className="w-4 h-4 mr-3" /> Blocca {chatName}
+                </Button>
+              )}
+            </PopoverContent>
+          </Popover>
+        )}
       </header>
 
       {/* Messages */}
