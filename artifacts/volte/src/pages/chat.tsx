@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { MOCK_USERS, MOCK_CHATS } from "@/lib/mock-data";
 import { useApp } from "@/lib/auth-theme-context";
-import { ChevronLeft, Send, Image as ImageIcon, CheckCheck, Paperclip, FileText, Camera, Video as VideoIcon, X } from "lucide-react";
+import { ChevronLeft, Send, CheckCheck, Paperclip, FileText, Camera, Video as VideoIcon, X, Mic, Square, Trash2, Play, Pause } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -22,6 +22,16 @@ export default function ChatView({ id }: { id: string }) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordCancelledRef = useRef(false);
+  const recordStartRef = useRef<number>(0);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const audioElementsRef = useRef<Record<string, HTMLAudioElement>>({});
 
   const scrollToBottom = () => {
     if (scrollRef.current) {
@@ -69,6 +79,121 @@ export default function ChatView({ id }: { id: string }) {
     setMessages((prev) => [...prev, newMsg]);
     setInputText("");
     broadcastMessage(id, newMsg);
+  };
+
+  const formatDuration = (seconds: number) => {
+    const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const s = Math.floor(seconds % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  const startRecording = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices) {
+      alert("Microfono non disponibile su questo dispositivo.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      recordChunksRef.current = [];
+      recordCancelledRef.current = false;
+      recordStartRef.current = Date.now();
+
+      mr.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+      mr.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (recordTimerRef.current) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        const elapsed = (Date.now() - recordStartRef.current) / 1000;
+        if (recordCancelledRef.current) {
+          recordChunksRef.current = [];
+          setIsRecording(false);
+          setRecordSeconds(0);
+          return;
+        }
+        const blob = new Blob(recordChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        recordChunksRef.current = [];
+        const url = URL.createObjectURL(blob);
+        const newMsg = {
+          id: crypto.randomUUID(),
+          senderId: user?.id || "me",
+          kind: 'audio' as const,
+          url,
+          duration: Math.max(1, Math.round(elapsed)),
+          fileSize: blob.size,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        setMessages((prev) => [...prev, newMsg]);
+        broadcastMessage(id, newMsg);
+        setIsRecording(false);
+        setRecordSeconds(0);
+      };
+
+      mediaRecorderRef.current = mr;
+      mr.start();
+      setIsRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err) {
+      alert("Permesso microfono negato. Abilita l'accesso al microfono per inviare messaggi vocali.");
+    }
+  };
+
+  const stopAndSendRecording = () => {
+    const mr = mediaRecorderRef.current;
+    if (mr && mr.state !== 'inactive') {
+      recordCancelledRef.current = false;
+      mr.stop();
+    }
+  };
+
+  const cancelRecording = () => {
+    const mr = mediaRecorderRef.current;
+    if (mr && mr.state !== 'inactive') {
+      recordCancelledRef.current = true;
+      mr.stop();
+    } else {
+      setIsRecording(false);
+      setRecordSeconds(0);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      const mr = mediaRecorderRef.current;
+      if (mr && mr.state !== 'inactive') {
+        recordCancelledRef.current = true;
+        try { mr.stop(); } catch {}
+      }
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+      }
+    };
+  }, []);
+
+  const toggleAudio = (msgId: string, url: string) => {
+    let audio = audioElementsRef.current[msgId];
+    if (!audio) {
+      audio = new Audio(url);
+      audio.onended = () => setPlayingId((p) => (p === msgId ? null : p));
+      audioElementsRef.current[msgId] = audio;
+    }
+    if (playingId === msgId) {
+      audio.pause();
+      setPlayingId(null);
+    } else {
+      Object.entries(audioElementsRef.current).forEach(([k, a]) => {
+        if (k !== msgId) a.pause();
+      });
+      audio.play().catch(() => {});
+      setPlayingId(msgId);
+    }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'video' | 'pdf') => {
@@ -156,6 +281,38 @@ export default function ChatView({ id }: { id: string }) {
             }}
           />
           {msg.text && <div className="mt-1">{renderTextWithYouTube(msg.text)}</div>}
+        </div>
+      );
+    }
+
+    if (msg.kind === 'audio') {
+      const isPlaying = playingId === msg.id;
+      return (
+        <div className="flex items-center gap-3 min-w-[200px] py-1">
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="h-9 w-9 rounded-full bg-black/10 hover:bg-black/20 shrink-0"
+            onClick={() => toggleAudio(msg.id, msg.url)}
+          >
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+          </Button>
+          <div className="flex-1 flex items-center gap-[2px] h-6">
+            {Array.from({ length: 22 }).map((_, i) => {
+              const h = 6 + ((i * 7) % 14) + (i % 3) * 2;
+              return (
+                <span
+                  key={i}
+                  className="w-[2px] rounded-full bg-current opacity-70"
+                  style={{ height: `${h}px` }}
+                />
+              );
+            })}
+          </div>
+          <span className="text-[12px] tabular-nums opacity-80 shrink-0">
+            {formatDuration(msg.duration || 0)}
+          </span>
         </div>
       );
     }
@@ -332,7 +489,6 @@ export default function ChatView({ id }: { id: string }) {
             type="file" 
             ref={imageInputRef} 
             accept="image/*" 
-            capture="environment" 
             className="hidden" 
             onChange={(e) => handleFileUpload(e, 'image')} 
           />
@@ -351,36 +507,68 @@ export default function ChatView({ id }: { id: string }) {
             onChange={(e) => handleFileUpload(e, 'pdf')} 
           />
 
-          <div className="flex-1 bg-background border border-border rounded-[24px] min-h-[48px] flex items-end p-1 focus-within:ring-1 focus-within:ring-primary/50 transition-shadow">
-            <Button type="button" variant="ghost" size="icon" className="text-muted-foreground shrink-0 rounded-full h-10 w-10 hover:text-primary">
-              <ImageIcon className="w-5 h-5" />
+          {isRecording ? (
+            <div className="flex-1 bg-background border border-border rounded-[24px] min-h-[48px] flex items-center px-4 gap-3">
+              <span className="relative flex h-3 w-3">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
+              </span>
+              <span className="text-foreground tabular-nums text-[15px] font-medium">
+                {formatDuration(recordSeconds)}
+              </span>
+              <span className="text-muted-foreground text-[13px] flex-1">
+                Registrazione…
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="shrink-0 rounded-full h-10 w-10 text-red-500 hover:bg-red-500/10"
+                onClick={cancelRecording}
+              >
+                <Trash2 className="w-5 h-5" />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex-1 bg-background border border-border rounded-[24px] min-h-[48px] flex items-end p-1 focus-within:ring-1 focus-within:ring-primary/50 transition-shadow">
+              <textarea
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder="Messaggio"
+                className="flex-1 bg-transparent border-none outline-none resize-none max-h-32 min-h-[24px] text-[15px] py-2.5 px-3 text-foreground placeholder:text-muted-foreground"
+                rows={1}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSendText(e);
+                  }
+                }}
+              />
+            </div>
+          )}
+
+          {inputText.trim() && !isRecording ? (
+            <Button
+              type="submit"
+              size="icon"
+              className="shrink-0 rounded-full h-12 w-12 bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm"
+            >
+              <Send className="w-5 h-5 ml-1" />
             </Button>
-            <textarea
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder="Messaggio"
-              className="flex-1 bg-transparent border-none outline-none resize-none max-h-32 min-h-[24px] text-[15px] py-2.5 px-2 text-foreground placeholder:text-muted-foreground"
-              rows={1}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSendText(e);
-                }
-              }}
-            />
-          </div>
-          <Button 
-            type="submit" 
-            size="icon" 
-            className={`shrink-0 rounded-full h-12 w-12 transition-all ${
-              inputText.trim() 
-                ? "bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm" 
-                : "bg-muted text-muted-foreground"
-            }`}
-            disabled={!inputText.trim()}
-          >
-            <Send className="w-5 h-5 ml-1" />
-          </Button>
+          ) : (
+            <Button
+              type="button"
+              size="icon"
+              onClick={isRecording ? stopAndSendRecording : startRecording}
+              className={`shrink-0 rounded-full h-12 w-12 shadow-sm transition-all ${
+                isRecording
+                  ? "bg-red-500 hover:bg-red-600 text-white"
+                  : "bg-primary hover:bg-primary/90 text-primary-foreground"
+              }`}
+            >
+              {isRecording ? <Square className="w-5 h-5 fill-current" /> : <Mic className="w-5 h-5" />}
+            </Button>
+          )}
         </form>
       </div>
     </div>
