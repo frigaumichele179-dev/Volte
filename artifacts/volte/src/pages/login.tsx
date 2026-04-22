@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { motion } from "framer-motion";
 import { useApp } from "@/lib/auth-theme-context";
@@ -10,13 +10,24 @@ import { useToast } from "@/hooks/use-toast";
 
 export default function Login() {
   const [, setLocation] = useLocation();
-  const { loginAsGuest } = useApp();
+  const { loginAsGuest, themeMode } = useApp();
   const { toast } = useToast();
   
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [mode, setMode] = useState<"login" | "register" | "initial">("initial");
+
+  // Force light mode on login screen
+  useEffect(() => {
+    document.documentElement.classList.remove("dark");
+    return () => {
+      // Restore theme on unmount
+      if (themeMode === "dark") {
+        document.documentElement.classList.add("dark");
+      }
+    };
+  }, [themeMode]);
 
   const handleGuest = () => {
     loginAsGuest();
@@ -42,13 +53,9 @@ export default function Login() {
         
         if (error) throw error;
         
-        // Since we are mocking user data mostly for the demo,
-        // we can still fall back to guest if auth somehow lacks a user object
-        // but let's just log them in as guest for the UI to work seamlessly
         loginAsGuest();
         setLocation("/");
       } else {
-        // Fallback
         loginAsGuest();
         setLocation("/");
       }
@@ -58,7 +65,6 @@ export default function Login() {
         description: err.message || "Autenticazione fallita",
         variant: "destructive"
       });
-      // Fallback anyway for demo
       loginAsGuest();
       setLocation("/");
     } finally {
@@ -67,55 +73,43 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-[100dvh] flex flex-col items-center justify-center p-6 bg-black relative overflow-hidden">
-      {/* Background effects */}
-      <div className="absolute top-1/4 left-1/4 w-64 h-64 bg-primary/20 rounded-full blur-[100px] pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-64 h-64 bg-accent/20 rounded-full blur-[100px] pointer-events-none" />
-      
+    <div className="min-h-[100dvh] flex flex-col items-center justify-center p-6 bg-white relative">
       <motion.div 
-        className="w-full max-w-sm relative z-10 flex flex-col items-center"
+        className="w-full max-w-sm flex flex-col items-center"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
       >
         <motion.div 
           className="mb-12 flex flex-col items-center"
-          animate={{ scale: [1, 1.05, 1] }}
+          animate={{ scale: [1, 1.02, 1] }}
           transition={{ repeat: Infinity, duration: 4, ease: "easeInOut" }}
         >
-          <div className="w-20 h-20 bg-primary/10 rounded-2xl border border-primary/30 flex items-center justify-center neon-glow mb-4 rotate-12">
-            <Zap className="w-10 h-10 text-primary" />
+          <div className="w-16 h-16 bg-primary rounded-2xl flex items-center justify-center mb-4 shadow-sm text-white">
+            <Zap className="w-8 h-8" fill="currentColor" />
           </div>
-          <h1 className="text-5xl font-black text-white tracking-tighter neon-text-glow">VOLTE</h1>
-          <p className="text-primary/80 mt-2 font-medium tracking-widest text-sm">ENTRA NEL FLUSSO</p>
+          <h1 className="text-3xl font-bold text-gray-900 tracking-tight">Volte</h1>
+          <p className="text-gray-500 mt-2 font-medium text-sm">Messaggi, storie e dirette.</p>
         </motion.div>
 
         {mode === "initial" ? (
-          <div className="w-full space-y-4">
+          <div className="w-full space-y-3">
             <Button 
-              className="w-full h-14 text-lg font-semibold bg-primary hover:bg-primary/90 text-black neon-glow-sm rounded-xl"
+              className="w-full h-12 text-[16px] font-semibold bg-primary hover:bg-primary/90 text-white rounded-xl shadow-none"
               onClick={() => setMode("login")}
             >
               Accedi
             </Button>
             <Button 
-              variant="outline"
-              className="w-full h-14 text-lg font-semibold border-primary/50 text-primary hover:bg-primary/10 rounded-xl"
+              variant="ghost"
+              className="w-full h-12 text-[16px] font-semibold text-gray-700 hover:bg-gray-100 rounded-xl"
               onClick={() => setMode("register")}
             >
               Registrati
             </Button>
-            <div className="relative my-6">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-white/10"></div>
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-black px-2 text-muted-foreground">Oppure</span>
-              </div>
-            </div>
             <Button 
               variant="ghost"
-              className="w-full h-14 text-white/70 hover:text-white hover:bg-white/5 rounded-xl"
+              className="w-full h-12 mt-4 text-[14px] text-gray-400 hover:text-gray-600 hover:bg-transparent rounded-xl"
               onClick={handleGuest}
             >
               Continua come Ospite
@@ -123,28 +117,28 @@ export default function Login() {
           </div>
         ) : (
           <motion.form 
-            className="w-full space-y-4 bg-card/50 p-6 rounded-2xl border border-white/5 backdrop-blur-xl"
+            className="w-full space-y-4"
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
             onSubmit={handleAuth}
           >
-            <div className="space-y-2">
-              <label className="text-sm font-medium text-white/80 ml-1">Email</label>
+            <div className="space-y-1.5">
+              <label className="text-[13px] font-medium text-gray-700 ml-1">Email</label>
               <Input 
                 type="email" 
                 placeholder="mario@esempio.it" 
-                className="bg-black/50 border-white/10 h-12 rounded-xl focus-visible:ring-primary focus-visible:border-primary"
+                className="bg-gray-50 border-transparent h-12 rounded-xl focus-visible:ring-primary focus-visible:bg-white text-gray-900"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 required
               />
             </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium text-white/80 ml-1">Password</label>
+            <div className="space-y-1.5">
+              <label className="text-[13px] font-medium text-gray-700 ml-1">Password</label>
               <Input 
                 type="password" 
                 placeholder="••••••••" 
-                className="bg-black/50 border-white/10 h-12 rounded-xl focus-visible:ring-primary focus-visible:border-primary"
+                className="bg-gray-50 border-transparent h-12 rounded-xl focus-visible:ring-primary focus-visible:bg-white text-gray-900"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 required
@@ -152,7 +146,7 @@ export default function Login() {
             </div>
             <Button 
               type="submit" 
-              className="w-full h-12 mt-4 bg-primary hover:bg-primary/90 text-black font-semibold rounded-xl neon-glow-sm"
+              className="w-full h-12 mt-6 bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl shadow-none"
               disabled={isLoading}
             >
               {isLoading ? "Attendi..." : mode === "login" ? "Accedi" : "Registrati"}
@@ -160,7 +154,7 @@ export default function Login() {
             <Button 
               type="button"
               variant="ghost" 
-              className="w-full mt-2 text-sm text-white/60 hover:text-white"
+              className="w-full mt-2 text-sm text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-xl"
               onClick={() => setMode("initial")}
             >
               Indietro

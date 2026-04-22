@@ -17,6 +17,7 @@ interface AppContextType {
   themeMode: ThemeMode;
   setTheme: (theme: Theme) => void;
   setThemeMode: (mode: ThemeMode) => void;
+  updateUserAvatar: (avatar: string) => void;
   loginAsGuest: () => void;
   logout: () => void;
 }
@@ -66,6 +67,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.documentElement.classList.remove("dark");
     }
   }, [themeMode]);
+
+  const updateUserAvatar = (avatar: string) => {
+    setUser(prev => {
+      if (!prev) return prev;
+      const updated = { ...prev, avatar };
+      localStorage.setItem("volte-user", JSON.stringify(updated));
+      return updated;
+    });
+  };
 
   const loginAsGuest = () => {
     const guestUser: User = {

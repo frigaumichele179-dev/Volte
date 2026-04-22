@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { MOCK_USERS, MOCK_CHATS } from "@/lib/mock-data";
 import { useApp } from "@/lib/auth-theme-context";
-import { ChevronLeft, Send, Image as ImageIcon, Check, CheckCheck } from "lucide-react";
+import { ChevronLeft, Send, Image as ImageIcon, CheckCheck, Paperclip, FileText, Camera, Video as VideoIcon, X } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { subscribeToConversation, broadcastMessage } from "@/lib/realtime";
 
 export default function ChatView({ id }: { id: string }) {
@@ -14,6 +15,13 @@ export default function ChatView({ id }: { id: string }) {
   const [messages, setMessages] = useState(chat?.messages || []);
   const [inputText, setInputText] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const [isAttachmentOpen, setIsAttachmentOpen] = useState(false);
+  const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
+
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
 
   const scrollToBottom = () => {
     if (scrollRef.current) {
@@ -29,7 +37,6 @@ export default function ChatView({ id }: { id: string }) {
     if (!id) return;
     const unsubscribe = subscribeToConversation(id, (msg) => {
       setMessages((prev) => {
-        // deduplicate
         if (prev.find((m) => m.id === msg.id)) return prev;
         return [...prev, msg];
       });
@@ -47,7 +54,7 @@ export default function ChatView({ id }: { id: string }) {
     ? undefined
     : MOCK_USERS.find((u) => u.id === chat.participants[0])?.avatar;
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim()) return;
 
@@ -55,14 +62,36 @@ export default function ChatView({ id }: { id: string }) {
       id: crypto.randomUUID(),
       senderId: user?.id || "me",
       text: inputText,
+      kind: 'text',
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
     setMessages((prev) => [...prev, newMsg]);
     setInputText("");
-    
-    // Broadcast
     broadcastMessage(id, newMsg);
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'video' | 'pdf') => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const objectUrl = URL.createObjectURL(file);
+    
+    const newMsg = {
+      id: crypto.randomUUID(),
+      senderId: user?.id || "me",
+      kind,
+      url: objectUrl,
+      fileName: file.name,
+      fileSize: file.size,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+
+    setMessages((prev) => [...prev, newMsg]);
+    setIsAttachmentOpen(false);
+    broadcastMessage(id, newMsg);
+
+    e.target.value = '';
   };
 
   const renderTextWithYouTube = (text: string) => {
@@ -94,7 +123,73 @@ export default function ChatView({ id }: { id: string }) {
     return text;
   };
 
-  // Chat background pattern
+  const renderMessageContent = (msg: any) => {
+    if (msg.kind === 'image' || (!msg.kind && msg.url && msg.url.match(/\.(jpeg|jpg|gif|png)$/i))) {
+      return (
+        <div className="flex flex-col">
+          <img 
+            src={msg.url} 
+            alt="Attachment" 
+            className="max-h-72 object-contain rounded-lg mb-1 cursor-pointer"
+            onClick={() => setFullscreenImage(msg.url)}
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+              e.currentTarget.parentElement!.innerHTML = '<div class="p-2 text-sm italic opacity-70">Allegato non disponibile</div>';
+            }}
+          />
+          {msg.text && <div className="mt-1">{renderTextWithYouTube(msg.text)}</div>}
+        </div>
+      );
+    }
+
+    if (msg.kind === 'video') {
+      return (
+        <div className="flex flex-col">
+          <video 
+            src={msg.url} 
+            controls 
+            playsInline
+            className="max-h-72 rounded-lg mb-1 w-full bg-black"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+              e.currentTarget.parentElement!.innerHTML = '<div class="p-2 text-sm italic opacity-70">Allegato non disponibile</div>';
+            }}
+          />
+          {msg.text && <div className="mt-1">{renderTextWithYouTube(msg.text)}</div>}
+        </div>
+      );
+    }
+
+    if (msg.kind === 'pdf') {
+      return (
+        <div className="flex flex-col">
+          <div className="flex items-center gap-3 p-3 bg-black/10 rounded-lg">
+            <FileText className="w-8 h-8 opacity-80" />
+            <div className="flex-1 overflow-hidden">
+              <p className="text-sm font-semibold truncate">{msg.fileName || 'Documento PDF'}</p>
+              <p className="text-xs opacity-70">
+                {msg.fileSize ? (msg.fileSize / 1024 / 1024).toFixed(2) + ' MB' : 'PDF'}
+              </p>
+            </div>
+            <a 
+              href={msg.url} 
+              target="_blank" 
+              rel="noopener noreferrer"
+              className="text-xs font-bold px-3 py-1.5 bg-background text-foreground rounded-full"
+            >
+              Apri
+            </a>
+          </div>
+          {msg.text && <div className="mt-2">{renderTextWithYouTube(msg.text)}</div>}
+        </div>
+      );
+    }
+
+    return <div className="text-[15px] leading-snug" style={{ wordBreak: 'break-word' }}>
+      {renderTextWithYouTube(msg.text || "")}
+    </div>;
+  };
+
   const chatBgStyle = {
     backgroundImage: `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%239C92AC' fill-opacity='0.05'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")`,
     backgroundColor: 'var(--background)'
@@ -102,6 +197,21 @@ export default function ChatView({ id }: { id: string }) {
 
   return (
     <div className="flex flex-col h-[100dvh] bg-background">
+      {/* Fullscreen Image Overlay */}
+      {fullscreenImage && (
+        <div className="fixed inset-0 z-50 bg-black flex items-center justify-center p-4">
+          <Button 
+            variant="ghost" 
+            size="icon" 
+            className="absolute top-4 right-4 text-white hover:bg-white/20 rounded-full"
+            onClick={() => setFullscreenImage(null)}
+          >
+            <X className="w-6 h-6" />
+          </Button>
+          <img src={fullscreenImage} className="max-w-full max-h-[90vh] object-contain" alt="Fullscreen attachment" />
+        </div>
+      )}
+
       {/* Header */}
       <header className="flex items-center gap-3 p-3 border-b border-border bg-card sticky top-0 z-10 shadow-sm shrink-0">
         <Button variant="ghost" size="icon" className="rounded-full -ml-2 text-primary" onClick={() => setLocation("/")}>
@@ -130,7 +240,7 @@ export default function ChatView({ id }: { id: string }) {
         ref={scrollRef}
         style={chatBgStyle}
       >
-        {messages.map((msg, i) => {
+        {messages.map((msg: any, i) => {
           const isMine = msg.senderId === "me" || msg.senderId === user?.id;
           const sender = MOCK_USERS.find(u => u.id === msg.senderId);
           const showSenderName = chat.isGroup && !isMine && (i === 0 || messages[i-1].senderId !== msg.senderId);
@@ -162,9 +272,7 @@ export default function ChatView({ id }: { id: string }) {
                   {showSenderName && (
                     <span className="text-[13px] font-bold text-primary mb-1 block">{sender?.name}</span>
                   )}
-                  <div className="text-[15px] leading-snug" style={{ wordBreak: 'break-word' }}>
-                    {renderTextWithYouTube(msg.text)}
-                  </div>
+                  {renderMessageContent(msg)}
                   <div className={`flex items-center justify-end gap-1 mt-1 ${isMine ? "text-primary-foreground/80" : "text-muted-foreground"}`}>
                     <span className="text-[10px] leading-none">{msg.time}</span>
                     {isMine && <CheckCheck className="w-3.5 h-3.5" />}
@@ -178,7 +286,71 @@ export default function ChatView({ id }: { id: string }) {
 
       {/* Composer */}
       <div className="p-2 bg-card border-t border-border shrink-0">
-        <form onSubmit={handleSend} className="flex items-end gap-2">
+        <form onSubmit={handleSendText} className="flex items-end gap-2">
+          
+          <Popover open={isAttachmentOpen} onOpenChange={setIsAttachmentOpen}>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" size="icon" className="shrink-0 rounded-full h-12 w-12 text-muted-foreground hover:text-primary">
+                <Paperclip className="w-5 h-5" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-48 p-2 rounded-2xl mb-2 flex flex-col gap-1 shadow-lg border-border bg-card" align="start">
+              <Button 
+                variant="ghost" 
+                className="justify-start px-3 h-12 font-medium" 
+                onClick={() => imageInputRef.current?.click()}
+              >
+                <div className="w-8 h-8 rounded-full bg-blue-500/10 text-blue-500 flex items-center justify-center mr-3">
+                  <Camera className="w-4 h-4" />
+                </div>
+                Foto
+              </Button>
+              <Button 
+                variant="ghost" 
+                className="justify-start px-3 h-12 font-medium"
+                onClick={() => videoInputRef.current?.click()}
+              >
+                <div className="w-8 h-8 rounded-full bg-pink-500/10 text-pink-500 flex items-center justify-center mr-3">
+                  <VideoIcon className="w-4 h-4" />
+                </div>
+                Video
+              </Button>
+              <Button 
+                variant="ghost" 
+                className="justify-start px-3 h-12 font-medium"
+                onClick={() => pdfInputRef.current?.click()}
+              >
+                <div className="w-8 h-8 rounded-full bg-purple-500/10 text-purple-500 flex items-center justify-center mr-3">
+                  <FileText className="w-4 h-4" />
+                </div>
+                Documento
+              </Button>
+            </PopoverContent>
+          </Popover>
+
+          <input 
+            type="file" 
+            ref={imageInputRef} 
+            accept="image/*" 
+            capture="environment" 
+            className="hidden" 
+            onChange={(e) => handleFileUpload(e, 'image')} 
+          />
+          <input 
+            type="file" 
+            ref={videoInputRef} 
+            accept="video/*" 
+            className="hidden" 
+            onChange={(e) => handleFileUpload(e, 'video')} 
+          />
+          <input 
+            type="file" 
+            ref={pdfInputRef} 
+            accept="application/pdf,.pdf" 
+            className="hidden" 
+            onChange={(e) => handleFileUpload(e, 'pdf')} 
+          />
+
           <div className="flex-1 bg-background border border-border rounded-[24px] min-h-[48px] flex items-end p-1 focus-within:ring-1 focus-within:ring-primary/50 transition-shadow">
             <Button type="button" variant="ghost" size="icon" className="text-muted-foreground shrink-0 rounded-full h-10 w-10 hover:text-primary">
               <ImageIcon className="w-5 h-5" />
@@ -192,7 +364,7 @@ export default function ChatView({ id }: { id: string }) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  handleSend(e);
+                  handleSendText(e);
                 }
               }}
             />

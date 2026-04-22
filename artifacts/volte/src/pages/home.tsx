@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import { useApp } from "@/lib/auth-theme-context";
 import { MOCK_CHATS, MOCK_USERS, MOCK_STORIES, MOCK_STREAMS } from "@/lib/mock-data";
@@ -14,7 +14,8 @@ import {
   Sun,
   Moon,
   Video,
-  Link as LinkIcon
+  Link as LinkIcon,
+  Camera
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,11 @@ export default function Home() {
   const [liveLink, setLiveLink] = useState("");
   const [isLinkDialogOpen, setIsLinkDialogOpen] = useState(false);
 
+  const [stories, setStories] = useState(MOCK_STORIES);
+
+  const storyInputRef = useRef<HTMLInputElement>(null);
+  const profileInputRef = useRef<HTMLInputElement>(null);
+
   const handleLogout = () => {
     logout();
     setLocation("/login");
@@ -44,6 +50,34 @@ export default function Home() {
     const encoded = encodeURIComponent(liveLink);
     setLocation(`/live/link?url=${encoded}`);
     setIsLinkDialogOpen(false);
+  };
+
+  const handleStoryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const objectUrl = URL.createObjectURL(file);
+    const type = file.type.startsWith('video/') ? 'video' : 'image';
+    const newStory = {
+      id: crypto.randomUUID(),
+      userId: user?.id || "u1",
+      imageUrl: objectUrl,
+      type,
+      timeAgo: "Adesso",
+      viewed: false
+    };
+    
+    // Prepend to MOCK_STORIES so it's globally available
+    MOCK_STORIES.unshift(newStory);
+    setStories([...MOCK_STORIES]);
+    e.target.value = '';
+  };
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const objectUrl = URL.createObjectURL(file);
+    updateUserAvatar(objectUrl);
+    e.target.value = '';
   };
 
   const renderChat = () => {
@@ -130,7 +164,10 @@ export default function Home() {
         {/* Stories row */}
         <div className="flex gap-4 overflow-x-auto p-4 pb-4 no-scrollbar border-b border-border/50 bg-card">
           <div className="flex flex-col items-center gap-1 shrink-0">
-            <div className="w-16 h-16 rounded-full border-2 border-dashed border-border flex items-center justify-center relative bg-muted cursor-pointer">
+            <div 
+              className="w-16 h-16 rounded-full border-2 border-dashed border-border flex items-center justify-center relative bg-muted cursor-pointer"
+              onClick={() => storyInputRef.current?.click()}
+            >
               <Avatar className="w-14 h-14">
                 <AvatarImage src={user?.avatar} />
               </Avatar>
@@ -141,7 +178,7 @@ export default function Home() {
             <span className="text-[12px] text-foreground mt-1 font-medium">La tua storia</span>
           </div>
           
-          {MOCK_STORIES.map(story => {
+          {stories.map((story: any) => {
             const author = MOCK_USERS.find(u => u.id === story.userId);
             return (
               <Link key={story.id} href={`/stories/${story.id}`}>
@@ -162,12 +199,16 @@ export default function Home() {
         <div className="flex-1 overflow-y-auto p-4 space-y-6">
           <h3 className="font-semibold text-lg text-foreground mb-2">Aggiornamenti</h3>
           <div className="grid grid-cols-2 gap-4">
-            {filteredStories.map(story => {
-              const author = MOCK_USERS.find(u => u.id === story.userId);
+            {stories.map((story: any) => {
+              const author = MOCK_USERS.find(u => u.id === story.userId) || user;
               return (
                 <Link key={story.id} href={`/stories/${story.id}`}>
-                  <div className="relative aspect-[3/4] rounded-2xl overflow-hidden cursor-pointer group shadow-sm">
-                    <img src={story.imageUrl} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                  <div className="relative aspect-[3/4] rounded-2xl overflow-hidden cursor-pointer group shadow-sm bg-black">
+                    {story.type === 'video' ? (
+                      <video src={story.imageUrl} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 pointer-events-none" />
+                    ) : (
+                      <img src={story.imageUrl} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
                     <div className="absolute bottom-3 left-3 flex items-center gap-2">
                       <Avatar className="w-6 h-6 border border-white/20">
@@ -347,8 +388,14 @@ export default function Home() {
                 </SheetHeader>
                 
                 <div className="flex flex-col items-center mb-8">
-                  <Avatar className="w-24 h-24 mb-4 border-2 border-primary">
+                  <Avatar 
+                    className="w-24 h-24 mb-4 border-2 border-primary cursor-pointer relative group"
+                    onClick={() => profileInputRef.current?.click()}
+                  >
                     <AvatarImage src={user?.avatar} />
+                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                      <Camera className="w-6 h-6 text-white" />
+                    </div>
                   </Avatar>
                   <h2 className="text-xl font-bold text-foreground">{user?.name}</h2>
                   {user?.isGuest && <span className="px-2 py-0.5 bg-muted rounded text-xs font-medium mt-1">Ospite</span>}
@@ -423,6 +470,10 @@ export default function Home() {
           />
         </div>
       </header>
+
+      {/* Hidden inputs */}
+      <input type="file" ref={storyInputRef} accept="image/*,video/*" capture="environment" className="hidden" onChange={handleStoryUpload} />
+      <input type="file" ref={profileInputRef} accept="image/*" capture="environment" className="hidden" onChange={handleAvatarUpload} />
 
       {/* Main Content Area */}
       <main className="flex-1 relative overflow-hidden bg-background">
