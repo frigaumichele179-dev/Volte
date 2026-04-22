@@ -289,6 +289,16 @@ export default function LiveView() {
   const handleStartCamera = async () => {
     if (!me || !roomRef.current) return;
     setCameraError("");
+    if (!window.isSecureContext) {
+      setCameraError("La fotocamera richiede HTTPS. Apri l'app in una nuova scheda.");
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError(
+        "Fotocamera non disponibile in questa visualizzazione. Apri l'app in una nuova scheda."
+      );
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user" },
@@ -308,8 +318,19 @@ export default function LiveView() {
       roomRef.current.publishState(newState);
       setShowStartForm(false);
       setLinkTitle("");
-    } catch {
-      setCameraError("Impossibile accedere a fotocamera/microfono.");
+    } catch (err: any) {
+      const name = err?.name || "Error";
+      if (name === "NotAllowedError") {
+        setCameraError(
+          "Permesso negato. L'anteprima blocca la fotocamera: apri l'app in una nuova scheda."
+        );
+      } else if (name === "NotFoundError" || name === "OverconstrainedError") {
+        setCameraError("Nessuna fotocamera trovata su questo dispositivo.");
+      } else if (name === "NotReadableError") {
+        setCameraError("La fotocamera è già usata da un'altra app.");
+      } else {
+        setCameraError(`Errore fotocamera: ${err?.message || name}`);
+      }
     }
   };
 
