@@ -5,8 +5,8 @@ export type LiveState =
   | { active: false }
   | {
       active: true;
-      kind: "youtube" | "vimeo" | "twitch" | "video";
-      url: string;
+      kind: "youtube" | "vimeo" | "twitch" | "video" | "camera";
+      url?: string;
       title: string;
       broadcasterId: string;
       broadcasterName: string;
@@ -28,6 +28,17 @@ export interface LiveReaction {
   userId: string;
 }
 
+export type SignalPayload =
+  | { kind: "offer"; sdp: RTCSessionDescriptionInit }
+  | { kind: "answer"; sdp: RTCSessionDescriptionInit }
+  | { kind: "ice"; candidate: RTCIceCandidateInit };
+
+export interface SignalMessage {
+  to: string;
+  from: string;
+  data: SignalPayload;
+}
+
 const ROOM = "main";
 
 interface LiveRoomHandlers {
@@ -35,7 +46,9 @@ interface LiveRoomHandlers {
   onComment?: (c: LiveComment) => void;
   onReaction?: (r: LiveReaction) => void;
   onPresenceChange?: (count: number) => void;
-  onStateRequest?: () => void;
+  onStateRequest?: (fromUserId: string) => void;
+  onJoinRequest?: (viewerId: string) => void;
+  onSignal?: (msg: SignalMessage) => void;
 }
 
 export class LiveRoom {
@@ -63,8 +76,18 @@ export class LiveRoom {
     ch.on("broadcast", { event: "reaction" }, ({ payload }) => {
       this.handlers.onReaction?.(payload as LiveReaction);
     });
-    ch.on("broadcast", { event: "request_state" }, () => {
-      this.handlers.onStateRequest?.();
+    ch.on("broadcast", { event: "request_state" }, ({ payload }) => {
+      this.handlers.onStateRequest?.((payload as any)?.from ?? "");
+    });
+    ch.on("broadcast", { event: "join" }, ({ payload }) => {
+      const p = payload as { viewerId: string };
+      if (p.viewerId && p.viewerId !== this.userId) {
+        this.handlers.onJoinRequest?.(p.viewerId);
+      }
+    });
+    ch.on("broadcast", { event: "signal" }, ({ payload }) => {
+      const msg = payload as SignalMessage;
+      if (msg.to === this.userId) this.handlers.onSignal?.(msg);
     });
     ch.on("presence", { event: "sync" }, () => {
       const state = ch.presenceState();
@@ -75,7 +98,11 @@ export class LiveRoom {
       if (status === "SUBSCRIBED") {
         this.subscribed = true;
         await ch.track({ online_at: new Date().toISOString() });
-        ch.send({ type: "broadcast", event: "request_state", payload: { from: this.userId } });
+        ch.send({
+          type: "broadcast",
+          event: "request_state",
+          payload: { from: this.userId },
+        });
         for (const fn of this.pendingActions) fn();
         this.pendingActions = [];
       }
@@ -83,9 +110,7 @@ export class LiveRoom {
   }
 
   disconnect() {
-    if (this.channel && supabase) {
-      supabase.removeChannel(this.channel);
-    }
+    if (this.channel && supabase) supabase.removeChannel(this.channel);
     this.channel = null;
     this.subscribed = false;
   }
@@ -101,13 +126,17 @@ export class LiveRoom {
   publishState(state: LiveState) {
     this.send("state", state);
   }
-
   sendComment(c: LiveComment) {
     this.send("comment", c);
   }
-
   sendReaction(emoji: string) {
     this.send("reaction", { emoji, userId: this.userId });
+  }
+  sendJoin() {
+    this.send("join", { viewerId: this.userId });
+  }
+  sendSignal(to: string, data: SignalPayload) {
+    this.send("signal", { to, from: this.userId, data });
   }
 }
 
@@ -118,3 +147,8 @@ export function detectMediaKind(url: string): "youtube" | "vimeo" | "twitch" | "
   if (u.includes("twitch.tv")) return "twitch";
   return "video";
 }
+
+export const ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+];

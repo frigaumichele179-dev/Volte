@@ -2,7 +2,16 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useLocation } from "wouter";
 import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "@/lib/auth-theme-context";
-import { ArrowLeft, Send, Radio, Users, X, Link as LinkIcon } from "lucide-react";
+import {
+  ArrowLeft,
+  Send,
+  Radio,
+  Users,
+  X,
+  Link as LinkIcon,
+  Video as VideoIcon,
+  CameraOff,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -12,10 +21,14 @@ import {
   LiveState,
   LiveComment,
   detectMediaKind,
+  ICE_SERVERS,
+  SignalMessage,
 } from "@/lib/live-room";
 import { isSupabaseConfigured } from "@/lib/supabase";
 
 const EMOJIS = ["❤️", "🔥", "😂", "👏", "⭐"];
+
+type Mode = "url" | "camera";
 
 export default function LiveView() {
   const [, setLocation] = useLocation();
@@ -29,21 +42,159 @@ export default function LiveView() {
     []
   );
   const [showStartForm, setShowStartForm] = useState(false);
+  const [startMode, setStartMode] = useState<Mode>("url");
   const [linkUrl, setLinkUrl] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
+  const [cameraError, setCameraError] = useState("");
+
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
 
   const stateRef = useRef<LiveState>({ active: false });
   const roomRef = useRef<LiveRoom | null>(null);
   const commentsScrollRef = useRef<HTMLDivElement>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  // Broadcaster: viewerId -> RTCPeerConnection
+  const viewerPcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  // Viewer: single PC to broadcaster
+  const viewerPcRef = useRef<RTCPeerConnection | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+  useEffect(() => {
+    localStreamRef.current = localStream;
+  }, [localStream]);
 
+  // ------- WebRTC helpers -------
+  const closeAllViewerPcs = () => {
+    viewerPcsRef.current.forEach((pc) => pc.close());
+    viewerPcsRef.current.clear();
+  };
+
+  const closeViewerPc = () => {
+    viewerPcRef.current?.close();
+    viewerPcRef.current = null;
+    setRemoteStream(null);
+  };
+
+  const stopLocalStream = () => {
+    localStreamRef.current?.getTracks().forEach((t) => t.stop());
+    localStreamRef.current = null;
+    setLocalStream(null);
+  };
+
+  const handleJoinRequest = async (viewerId: string) => {
+    const cur = stateRef.current;
+    const room = roomRef.current;
+    const stream = localStreamRef.current;
+    if (!room || !cur.active || cur.broadcasterId !== me?.id || cur.kind !== "camera") return;
+    if (!stream) return;
+    if (viewerPcsRef.current.has(viewerId)) {
+      viewerPcsRef.current.get(viewerId)?.close();
+    }
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    viewerPcsRef.current.set(viewerId, pc);
+    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    pc.onicecandidate = (e) => {
+      if (e.candidate) room.sendSignal(viewerId, { kind: "ice", candidate: e.candidate.toJSON() });
+    };
+    pc.onconnectionstatechange = () => {
+      if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+        pc.close();
+        viewerPcsRef.current.delete(viewerId);
+      }
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    room.sendSignal(viewerId, { kind: "offer", sdp: offer });
+  };
+
+  const handleSignal = async (msg: SignalMessage) => {
+    const cur = stateRef.current;
+    const room = roomRef.current;
+    if (!room || !cur.active || cur.kind !== "camera") return;
+
+    const isBroadcaster = cur.broadcasterId === me?.id;
+
+    if (isBroadcaster) {
+      const pc = viewerPcsRef.current.get(msg.from);
+      if (!pc) return;
+      if (msg.data.kind === "answer") {
+        try {
+          await pc.setRemoteDescription(msg.data.sdp);
+        } catch (err) {
+          console.error("setRemoteDescription answer failed", err);
+        }
+      } else if (msg.data.kind === "ice") {
+        try {
+          await pc.addIceCandidate(msg.data.candidate);
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
+
+    // Viewer side: signal must come from broadcaster
+    if (msg.from !== cur.broadcasterId) return;
+
+    if (msg.data.kind === "offer") {
+      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      viewerPcRef.current?.close();
+      viewerPcRef.current = pc;
+      const incoming = new MediaStream();
+      setRemoteStream(incoming);
+      pc.ontrack = (e) => {
+        e.streams[0]?.getTracks().forEach((t) => {
+          if (!incoming.getTracks().includes(t)) incoming.addTrack(t);
+        });
+        setRemoteStream(new MediaStream(incoming.getTracks()));
+      };
+      pc.onicecandidate = (e) => {
+        if (e.candidate)
+          room.sendSignal(cur.broadcasterId, { kind: "ice", candidate: e.candidate.toJSON() });
+      };
+      pc.onconnectionstatechange = () => {
+        if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+          if (viewerPcRef.current === pc) closeViewerPc();
+        }
+      };
+      try {
+        await pc.setRemoteDescription(msg.data.sdp);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        room.sendSignal(cur.broadcasterId, { kind: "answer", sdp: answer });
+      } catch (err) {
+        console.error("answer flow failed", err);
+      }
+    } else if (msg.data.kind === "ice") {
+      const pc = viewerPcRef.current;
+      if (!pc) return;
+      try {
+        await pc.addIceCandidate(msg.data.candidate);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  // ------- Connect to room -------
   useEffect(() => {
     if (!me) return;
     const room = new LiveRoom(me.id, {
-      onState: (s) => setState(s),
+      onState: (s) => {
+        const prev = stateRef.current;
+        setState(s);
+        // If we were viewing a camera stream and broadcaster ended/changed → cleanup viewer PC
+        if (prev.active && prev.kind === "camera" && (!s.active || s.kind !== "camera" || (s.active && s.broadcasterId !== prev.broadcasterId))) {
+          closeViewerPc();
+        }
+        // If a brand-new camera broadcast started and we're not the broadcaster, send join.
+        if (s.active && s.kind === "camera" && s.broadcasterId !== me.id) {
+          setTimeout(() => roomRef.current?.sendJoin(), 200);
+        }
+      },
       onComment: (c) =>
         setComments((prev) => {
           if (prev.some((p) => p.id === c.id)) return prev;
@@ -61,20 +212,31 @@ export default function LiveView() {
       onStateRequest: () => {
         const cur = stateRef.current;
         if (cur.active && cur.broadcasterId === me.id) {
-          room.publishState(cur);
+          roomRef.current?.publishState(cur);
         }
+      },
+      onJoinRequest: (viewerId) => {
+        handleJoinRequest(viewerId).catch((e) => console.error(e));
+      },
+      onSignal: (msg) => {
+        handleSignal(msg).catch((e) => console.error(e));
       },
     });
     room.connect();
     roomRef.current = room;
+
     return () => {
       const cur = stateRef.current;
       if (cur.active && cur.broadcasterId === me.id) {
         room.publishState({ active: false });
       }
+      closeAllViewerPcs();
+      closeViewerPc();
+      stopLocalStream();
       room.disconnect();
       roomRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.id]);
 
   useEffect(() => {
@@ -82,14 +244,28 @@ export default function LiveView() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [comments.length]);
 
+  // ------- Player source -------
   const mediaSource: MediaSource | null = useMemo(() => {
     if (!state.active) return null;
-    return { kind: state.kind, value: state.url } as MediaSource;
-  }, [state]);
+    if (state.kind === "camera") {
+      // Broadcaster: show local stream. Viewer: show remote stream once received.
+      if (me && state.broadcasterId === me.id && localStream) {
+        return { kind: "camera", value: localStream };
+      }
+      if (remoteStream && remoteStream.getTracks().length > 0) {
+        return { kind: "camera", value: remoteStream };
+      }
+      return null;
+    }
+    return { kind: state.kind, value: state.url || "" } as MediaSource;
+  }, [state, localStream, remoteStream, me?.id]);
 
   const isBroadcaster = state.active && me && state.broadcasterId === me.id;
+  const isCameraConnecting =
+    state.active && state.kind === "camera" && !isBroadcaster && !mediaSource;
 
-  const handleStartLive = (e: React.FormEvent) => {
+  // ------- Actions -------
+  const handleStartUrl = (e: React.FormEvent) => {
     e.preventDefault();
     if (!linkUrl.trim() || !me || !roomRef.current) return;
     const kind = detectMediaKind(linkUrl);
@@ -110,8 +286,37 @@ export default function LiveView() {
     setLinkTitle("");
   };
 
+  const handleStartCamera = async () => {
+    if (!me || !roomRef.current) return;
+    setCameraError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user" },
+        audio: true,
+      });
+      setLocalStream(stream);
+      const newState: LiveState = {
+        active: true,
+        kind: "camera",
+        title: linkTitle.trim() || "Diretta di " + me.name,
+        broadcasterId: me.id,
+        broadcasterName: me.name,
+        broadcasterAvatar: me.avatar,
+        startedAt: Date.now(),
+      };
+      setState(newState);
+      roomRef.current.publishState(newState);
+      setShowStartForm(false);
+      setLinkTitle("");
+    } catch {
+      setCameraError("Impossibile accedere a fotocamera/microfono.");
+    }
+  };
+
   const handleEndLive = () => {
     if (!roomRef.current) return;
+    closeAllViewerPcs();
+    stopLocalStream();
     const ended: LiveState = { active: false };
     setState(ended);
     roomRef.current.publishState(ended);
@@ -198,6 +403,13 @@ export default function LiveView() {
       <div className="relative bg-zinc-950 aspect-video w-full flex items-center justify-center overflow-hidden">
         {mediaSource ? (
           <UnifiedPlayer source={mediaSource} className="absolute inset-0 w-full h-full" />
+        ) : isCameraConnecting ? (
+          <div className="flex flex-col items-center gap-3 p-6 text-center">
+            <div className="w-12 h-12 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+            <p className="text-sm text-white/80">
+              Connessione alla diretta di {state.active ? state.broadcasterName : ""}...
+            </p>
+          </div>
         ) : (
           <div className="flex flex-col items-center justify-center gap-4 p-6 text-center">
             <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center">
@@ -206,7 +418,7 @@ export default function LiveView() {
             <div>
               <p className="font-semibold text-base">Nessuna diretta in corso</p>
               <p className="text-xs text-white/60 mt-1">
-                {showStartForm ? "Inserisci un link e avvia la diretta" : "Avvia tu una diretta!"}
+                {showStartForm ? "Scegli come trasmettere" : "Avvia tu una diretta!"}
               </p>
             </div>
             {!showStartForm && (
@@ -256,45 +468,93 @@ export default function LiveView() {
       {showStartForm && !state.active && (
         <div className="bg-zinc-900 border-t border-white/10 p-4">
           <div className="flex items-center justify-between mb-3">
-            <p className="font-semibold text-sm flex items-center gap-2">
-              <LinkIcon className="w-4 h-4" /> Avvia diretta da link
-            </p>
+            <p className="font-semibold text-sm">Avvia diretta</p>
             <Button
               size="icon"
               variant="ghost"
               className="h-7 w-7 text-white/70 hover:bg-white/10"
-              onClick={() => setShowStartForm(false)}
+              onClick={() => {
+                setShowStartForm(false);
+                setCameraError("");
+              }}
             >
               <X className="w-4 h-4" />
             </Button>
           </div>
-          <form onSubmit={handleStartLive} className="flex flex-col gap-2">
-            <Input
-              autoFocus
-              value={linkUrl}
-              onChange={(e) => setLinkUrl(e.target.value)}
-              placeholder="URL YouTube, Vimeo, Twitch o video .mp4"
-              className="bg-zinc-800 border-white/10 text-white placeholder:text-white/40"
-            />
-            <Input
-              value={linkTitle}
-              onChange={(e) => setLinkTitle(e.target.value)}
-              placeholder="Titolo della diretta (opzionale)"
-              className="bg-zinc-800 border-white/10 text-white placeholder:text-white/40"
-            />
-            <Button
-              type="submit"
-              className="bg-primary hover:bg-primary/90 text-primary-foreground"
-              disabled={!linkUrl.trim()}
+
+          <div className="grid grid-cols-2 gap-2 mb-3">
+            <button
+              onClick={() => setStartMode("url")}
+              className={`flex items-center justify-center gap-2 py-2 rounded-xl text-sm font-medium border transition-colors ${
+                startMode === "url"
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-zinc-800 text-white/80 border-white/10 hover:bg-zinc-700"
+              }`}
             >
-              <Radio className="w-4 h-4 mr-2" /> Vai live
-            </Button>
-            {!isSupabaseConfigured && (
-              <p className="text-[11px] text-amber-400 text-center">
-                Realtime non configurato: gli altri utenti non vedranno la diretta.
-              </p>
-            )}
-          </form>
+              <LinkIcon className="w-4 h-4" /> Link
+            </button>
+            <button
+              onClick={() => setStartMode("camera")}
+              className={`flex items-center justify-center gap-2 py-2 rounded-xl text-sm font-medium border transition-colors ${
+                startMode === "camera"
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-zinc-800 text-white/80 border-white/10 hover:bg-zinc-700"
+              }`}
+            >
+              <VideoIcon className="w-4 h-4" /> Fotocamera
+            </button>
+          </div>
+
+          {startMode === "url" ? (
+            <form onSubmit={handleStartUrl} className="flex flex-col gap-2">
+              <Input
+                autoFocus
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                placeholder="URL YouTube, Vimeo, Twitch o video .mp4"
+                className="bg-zinc-800 border-white/10 text-white placeholder:text-white/40"
+              />
+              <Input
+                value={linkTitle}
+                onChange={(e) => setLinkTitle(e.target.value)}
+                placeholder="Titolo della diretta (opzionale)"
+                className="bg-zinc-800 border-white/10 text-white placeholder:text-white/40"
+              />
+              <Button
+                type="submit"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground"
+                disabled={!linkUrl.trim()}
+              >
+                <Radio className="w-4 h-4 mr-2" /> Vai live
+              </Button>
+            </form>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <Input
+                value={linkTitle}
+                onChange={(e) => setLinkTitle(e.target.value)}
+                placeholder="Titolo della diretta (opzionale)"
+                className="bg-zinc-800 border-white/10 text-white placeholder:text-white/40"
+              />
+              <Button
+                onClick={handleStartCamera}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground"
+              >
+                <VideoIcon className="w-4 h-4 mr-2" /> Avvia dalla fotocamera
+              </Button>
+              {cameraError && (
+                <p className="text-[11px] text-red-400 text-center flex items-center justify-center gap-1">
+                  <CameraOff className="w-3 h-3" /> {cameraError}
+                </p>
+              )}
+            </div>
+          )}
+
+          {!isSupabaseConfigured && (
+            <p className="text-[11px] text-amber-400 text-center mt-2">
+              Realtime non configurato: gli altri utenti non vedranno la diretta.
+            </p>
+          )}
         </div>
       )}
 
