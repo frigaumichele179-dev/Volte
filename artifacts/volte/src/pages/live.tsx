@@ -47,8 +47,6 @@ export default function LiveView() {
   const [linkUrl, setLinkUrl] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
   const [cameraError, setCameraError] = useState("");
-  const [sessionLoaded, setSessionLoaded] = useState(false);
-
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
 
@@ -142,7 +140,6 @@ export default function LiveView() {
         startedAt: Date.now(),
       });
     }
-    setSessionLoaded(true);
   };
 
   const handleJoinRequest = async (viewerId: string) => {
@@ -325,11 +322,11 @@ export default function LiveView() {
     if (!me || !roomRef.current) return;
     setCameraError("");
     if (!window.isSecureContext) {
-      setCameraError("La fotocamera richiede HTTPS. Apri l'app in una nuova scheda.");
+      setCameraError("La fotocamera richiede una scheda nuova con HTTPS.");
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Fotocamera non disponibile in questa visualizzazione. Apri l'app in una nuova scheda.");
+      setCameraError("Apri l'app in una nuova scheda: questa visualizzazione non consente la fotocamera.");
       return;
     }
     try {
@@ -351,7 +348,7 @@ export default function LiveView() {
     } catch (err: any) {
       const name = err?.name || "Error";
       if (name === "NotAllowedError") {
-        setCameraError("Permesso negato. Apri l'app in una nuova scheda per usare la fotocamera.");
+        setCameraError("Permesso negato. Apri l'app in una nuova scheda e consenti fotocamera/microfono.");
       } else if (name === "NotFoundError" || name === "OverconstrainedError") {
         setCameraError("Nessuna fotocamera trovata su questo dispositivo.");
       } else if (name === "NotReadableError") {
@@ -369,6 +366,7 @@ export default function LiveView() {
     const ended: LiveState = { active: false, sessionId: state.sessionId };
     setState(ended);
     await syncSession(ended);
+    sessionIdRef.current = null;
   };
 
   const handleSendComment = (e: React.FormEvent) => {
@@ -400,7 +398,7 @@ export default function LiveView() {
     <div className="fixed inset-0 z-50 bg-black flex flex-col text-white">
       <header className="relative z-30 flex items-center justify-between p-3 bg-black/80 backdrop-blur-md border-b border-white/10">
         <div className="flex items-center gap-3 min-w-0">
-          <Button variant="ghost" size="icon" className="rounded-full text-white hover:bg-white/10 shrink-0" onClick={() => setLocation("/") }>
+          <Button variant="ghost" size="icon" className="rounded-full text-white hover:bg-white/10 shrink-0" onClick={() => setLocation("/")}>
             <ArrowLeft className="w-5 h-5" />
           </Button>
           {state.active ? (
