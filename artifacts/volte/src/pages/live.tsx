@@ -26,6 +26,13 @@ import {
   SignalMessage,
 } from "@/lib/live-room";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import {
+  fetchLiveComments,
+  subscribeLiveComments,
+  postLiveComment,
+  postLiveReaction,
+  type LiveCommentRow,
+} from "@/lib/live-comments";
 
 const EMOJIS = ["❤️", "🔥", "😂", "👏", "⭐"];
 
@@ -219,17 +226,7 @@ export default function LiveView() {
   useEffect(() => {
     if (!me) return;
     const room = new LiveRoom(me.id, {
-      onComment: (c) =>
-        setComments((prev) => {
-          if (prev.some((p) => p.id === c.id)) return prev;
-          return [...prev.slice(-49), c];
-        }),
-      onReaction: ({ emoji }) => {
-        const id = crypto.randomUUID();
-        const left = 70 + Math.random() * 25;
-        setFlyingEmojis((prev) => [...prev, { id, emoji, left }]);
-        setTimeout(() => setFlyingEmojis((prev) => prev.filter((e) => e.id !== id)), 2800);
-      },
+      // Commenti e reazioni viaggiano via tabella live_comments (vedi useEffect su sessionId).
       onPresenceChange: (count) => setViewers(Math.max(1, count)),
       onStateRequest: () => {
         const cur = stateRef.current;
@@ -282,6 +279,49 @@ export default function LiveView() {
     const el = commentsScrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [comments.length]);
+
+  // Realtime commenti + reazioni dalla tabella live_comments per la sessione attiva.
+  useEffect(() => {
+    if (!state.active || !state.sessionId) {
+      setComments([]);
+      return;
+    }
+    const sid = state.sessionId;
+    let cancelled = false;
+
+    const rowToComment = (row: LiveCommentRow): LiveComment => ({
+      id: row.id,
+      userId: row.user_id,
+      userName: row.user_name,
+      userAvatar: row.user_avatar || undefined,
+      text: row.content || "",
+      ts: new Date(row.created_at).getTime(),
+    });
+
+    fetchLiveComments(sid).then((rows) => {
+      if (cancelled) return;
+      setComments(rows.map(rowToComment));
+    });
+
+    const unsub = subscribeLiveComments(sid, (row) => {
+      if (row.reaction_type) {
+        const id = row.id;
+        const left = 70 + Math.random() * 25;
+        setFlyingEmojis((prev) => [...prev, { id, emoji: row.reaction_type as string, left }]);
+        setTimeout(() => setFlyingEmojis((prev) => prev.filter((e) => e.id !== id)), 2800);
+      } else if (row.content) {
+        setComments((prev) => {
+          if (prev.some((p) => p.id === row.id)) return prev;
+          return [...prev.slice(-49), rowToComment(row)];
+        });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [state.active, state.sessionId]);
 
   const mediaSource: MediaSource | null = useMemo(() => {
     if (!state.active) return null;
@@ -371,27 +411,17 @@ export default function LiveView() {
 
   const handleSendComment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || !me || !roomRef.current) return;
-    const c: LiveComment = {
-      id: crypto.randomUUID(),
-      userId: me.id,
-      userName: me.name,
-      userAvatar: me.avatar,
-      text: inputText.trim(),
-      ts: Date.now(),
-    };
-    setComments((prev) => [...prev.slice(-49), c]);
-    roomRef.current.sendComment(c);
+    const text = inputText.trim();
+    if (!text || !me || !state.active || !state.sessionId) return;
     setInputText("");
+    // L'aggiornamento UI arriva dal subscriber realtime su live_comments.
+    postLiveComment(state.sessionId, { id: me.id, name: me.name, avatar: me.avatar }, text).catch(console.error);
   };
 
   const handleReact = (emoji: string) => {
-    if (!roomRef.current) return;
-    const id = crypto.randomUUID();
-    const left = 70 + Math.random() * 25;
-    setFlyingEmojis((prev) => [...prev, { id, emoji, left }]);
-    setTimeout(() => setFlyingEmojis((prev) => prev.filter((e) => e.id !== id)), 2800);
-    roomRef.current.sendReaction(emoji);
+    if (!me || !state.active || !state.sessionId) return;
+    // L'emoji vola appena il subscriber riceve la INSERT, anche per il mittente.
+    postLiveReaction(state.sessionId, { id: me.id, name: me.name, avatar: me.avatar }, emoji).catch(console.error);
   };
 
   return (

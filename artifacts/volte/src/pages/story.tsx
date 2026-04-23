@@ -1,55 +1,51 @@
 import { useState, useEffect } from "react";
-import { Link, useLocation } from "wouter";
-import { motion, AnimatePresence } from "framer-motion";
-import { useApp } from "@/lib/auth-theme-context";
-import { MOCK_STORIES, MOCK_USERS } from "@/lib/mock-data";
-import { X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useLocation } from "wouter";
+import { motion } from "framer-motion";
+import { X } from "lucide-react";
+import { fetchStories, subscribeStories, type StoryRow } from "@/lib/stories";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+
+function timeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return "Adesso";
+  if (m < 60) return `${m} min fa`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} h fa`;
+  return `${Math.floor(h / 24)} g fa`;
+}
 
 export default function StoryView({ id }: { id: string }) {
   const [, setLocation] = useLocation();
-  const { user } = useApp();
-  
-  // Combine MOCK_STORIES with potential local state or just fallback to MOCK_STORIES.
-  // Real app would fetch stories from context/store.
-  // Since we pushed a story to Home's state, it's not here unless we pass it. 
-  // For demo simplicity, we will just lookup in a global mutable store or pass state via context.
-  // Wait, to keep it simple and within the constraints without full refactor, we can look at the Home state if we could.
-  // Actually, MOCK_STORIES is imported. Home modifies its own state. The new story isn't in MOCK_STORIES.
-  // Let's modify MOCK_STORIES directly in home.tsx so it's shared, or just accept the limitation.
-  // Wait! The user says "New stories appear immediately and are viewable".
-  // If we mutate MOCK_STORIES in home.tsx, it'll work. I'll modify home.tsx to mutate MOCK_STORIES.
-  // For now, let's just use MOCK_STORIES here.
-  const currentIndex = MOCK_STORIES.findIndex((s: any) => s.id === id);
-  const [activeIdx, setActiveIdx] = useState(currentIndex >= 0 ? currentIndex : 0);
+  const [stories, setStories] = useState<StoryRow[]>([]);
+  const [activeIdx, setActiveIdx] = useState(0);
   const [progress, setProgress] = useState(0);
-
-  const activeStory: any = MOCK_STORIES[activeIdx];
-  const storyUser = MOCK_USERS.find(u => u.id === activeStory?.userId) || user;
-
-  const isVideo = activeStory?.type === 'video' || activeStory?.imageUrl?.match(/\.(mp4|webm|ogg)$/i);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    if (!activeStory) return;
-    
-    setProgress(0);
-    // If it's a video, progress is handled by timeupdate, but we'll just do a fallback 5s if image
-    if (!isVideo) {
-      const interval = setInterval(() => {
-        setProgress(p => {
-          if (p >= 100) {
-            handleNext();
-            return 100;
-          }
-          return p + 2; // 5 seconds per story
-        });
-      }, 100);
-      return () => clearInterval(interval);
-    }
-  }, [activeIdx, activeStory, isVideo]);
+    let cancelled = false;
+    const reload = async () => {
+      const rows = await fetchStories();
+      if (cancelled) return;
+      setStories(rows);
+      const idx = rows.findIndex((s) => s.id === id);
+      if (idx >= 0) setActiveIdx(idx);
+      setLoaded(true);
+    };
+    reload();
+    const unsub = subscribeStories(reload);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [id]);
+
+  const activeStory = stories[activeIdx];
+  const isVideo = activeStory?.media_kind === "video";
 
   const handleNext = () => {
-    if (activeIdx < MOCK_STORIES.length - 1) {
-      setActiveIdx(activeIdx + 1);
+    if (activeIdx < stories.length - 1) {
+      setActiveIdx((i) => i + 1);
     } else {
       setLocation("/");
     }
@@ -57,23 +53,47 @@ export default function StoryView({ id }: { id: string }) {
 
   const handlePrev = () => {
     if (activeIdx > 0) {
-      setActiveIdx(activeIdx - 1);
+      setActiveIdx((i) => i - 1);
     } else {
       setProgress(0);
     }
   };
+
+  useEffect(() => {
+    if (!activeStory) return;
+    setProgress(0);
+    if (isVideo) return;
+    const interval = setInterval(() => {
+      setProgress((p) => {
+        if (p >= 100) {
+          handleNext();
+          return 100;
+        }
+        return p + 2;
+      });
+    }, 100);
+    return () => clearInterval(interval);
+  }, [activeIdx, activeStory?.id, isVideo]);
+
+  if (loaded && stories.length === 0) {
+    return (
+      <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center text-white">
+        <p className="mb-4">Nessuna storia disponibile.</p>
+        <button onClick={() => setLocation("/")} className="px-4 py-2 rounded-full bg-white/10">Torna indietro</button>
+      </div>
+    );
+  }
 
   if (!activeStory) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center touch-none">
       <div className="w-full max-w-md h-full relative overflow-hidden sm:rounded-xl">
-        {/* Background */}
         {isVideo ? (
-          <video 
-            src={activeStory.imageUrl} 
+          <video
+            src={activeStory.media_url}
             className="absolute inset-0 w-full h-full object-cover"
-            autoPlay 
+            autoPlay
             playsInline
             onTimeUpdate={(e) => {
               const el = e.currentTarget;
@@ -82,20 +102,18 @@ export default function StoryView({ id }: { id: string }) {
             onEnded={handleNext}
           />
         ) : (
-          <div 
+          <div
             className="absolute inset-0 bg-cover bg-center"
-            style={{ backgroundImage: `url(${activeStory.imageUrl})` }}
+            style={{ backgroundImage: `url(${activeStory.media_url})` }}
           />
         )}
-        
-        {/* Gradient overlay for text readability */}
+
         <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/40 pointer-events-none" />
 
-        {/* Progress bars */}
         <div className="absolute top-4 left-0 right-0 flex gap-1 px-4 z-20">
-          {MOCK_STORIES.map((story, i) => (
+          {stories.map((story, i) => (
             <div key={story.id} className="h-1 flex-1 bg-white/30 rounded-full overflow-hidden backdrop-blur-sm">
-              <motion.div 
+              <motion.div
                 className="h-full bg-white"
                 initial={{ width: i < activeIdx ? "100%" : "0%" }}
                 animate={{ width: i === activeIdx ? `${progress}%` : i < activeIdx ? "100%" : "0%" }}
@@ -105,18 +123,18 @@ export default function StoryView({ id }: { id: string }) {
           ))}
         </div>
 
-        {/* Header */}
         <div className="absolute top-8 left-0 right-0 flex items-center justify-between px-4 z-20">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full overflow-hidden border-2 border-primary neon-glow-sm bg-black">
-              <img src={storyUser?.avatar} alt={storyUser?.name} className="w-full h-full object-cover" />
-            </div>
+            <Avatar className="w-10 h-10 border-2 border-primary">
+              <AvatarImage src={activeStory.user_avatar || undefined} />
+              <AvatarFallback>{activeStory.user_name[0]}</AvatarFallback>
+            </Avatar>
             <div>
-              <p className="font-semibold text-white drop-shadow-md">{storyUser?.name}</p>
-              <p className="text-xs text-white/80 drop-shadow-md">{activeStory.timeAgo}</p>
+              <p className="font-semibold text-white drop-shadow-md">{activeStory.user_name}</p>
+              <p className="text-xs text-white/80 drop-shadow-md">{timeAgo(activeStory.created_at)}</p>
             </div>
           </div>
-          <button 
+          <button
             onClick={() => setLocation("/")}
             className="w-10 h-10 flex items-center justify-center rounded-full bg-black/20 backdrop-blur-md text-white"
           >
@@ -124,7 +142,6 @@ export default function StoryView({ id }: { id: string }) {
           </button>
         </div>
 
-        {/* Tap areas */}
         <div className="absolute inset-0 z-10 flex">
           <div className="w-1/3 h-full" onClick={handlePrev} />
           <div className="w-2/3 h-full" onClick={handleNext} />

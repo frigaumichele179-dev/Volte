@@ -1,7 +1,15 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { useApp } from "@/lib/auth-theme-context";
-import { MOCK_CHATS, MOCK_USERS, MOCK_STORIES } from "@/lib/mock-data";
+import { MOCK_CHATS, MOCK_USERS } from "@/lib/mock-data";
+import {
+  fetchStories,
+  subscribeStories,
+  uploadStoryFile,
+  createStory,
+  timeAgo,
+  type StoryRow,
+} from "@/lib/stories";
 import { 
   MessageCircle, 
   PlaySquare, 
@@ -41,11 +49,12 @@ const CONTACT_SECTIONS = [
 ];
 
 export default function Home() {
-  const { user, theme, themeMode, setTheme, setThemeMode, logout, blockedIds } = useApp();
+  const { user, theme, themeMode, setTheme, setThemeMode, logout, blockedIds, updateUserAvatar, unblockUser } = useApp();
   const [, setLocation] = useLocation();
   const [activeTab, setActiveTab] = useState<Tab>("chat");
   const [searchQuery, setSearchQuery] = useState("");
-  const [stories, setStories] = useState(MOCK_STORIES);
+  const [stories, setStories] = useState<StoryRow[]>([]);
+  const [storyUploading, setStoryUploading] = useState(false);
   const [newContactName, setNewContactName] = useState("");
   const [newContactStatus, setNewContactStatus] = useState("");
   const [contacts, setContacts] = useState(MOCK_USERS);
@@ -54,27 +63,50 @@ export default function Home() {
   const storyInputRef = useRef<HTMLInputElement>(null);
   const profileInputRef = useRef<HTMLInputElement>(null);
 
+  // Carica le storie da Supabase e iscriviti agli aggiornamenti realtime.
+  useEffect(() => {
+    let cancelled = false;
+    const reload = async () => {
+      const rows = await fetchStories();
+      if (!cancelled) setStories(rows);
+    };
+    reload();
+    const unsub = subscribeStories(reload);
+    // Refresh periodico per nascondere le storie che superano le 24 ore.
+    const t = window.setInterval(reload, 60_000);
+    return () => {
+      cancelled = true;
+      unsub();
+      window.clearInterval(t);
+    };
+  }, []);
+
   const handleLogout = () => {
     logout();
     setLocation("/login");
   };
 
-  const handleStoryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleStoryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const objectUrl = URL.createObjectURL(file);
-    const type = file.type.startsWith('video/') ? 'video' : 'image';
-    const newStory = {
-      id: crypto.randomUUID(),
-      userId: user?.id || "u1",
-      imageUrl: objectUrl,
-      type,
-      timeAgo: "Adesso",
-      viewed: false
-    };
-    MOCK_STORIES.unshift(newStory);
-    setStories([...MOCK_STORIES]);
-    e.target.value = '';
+    e.target.value = "";
+    if (!file || !user) return;
+    setStoryUploading(true);
+    try {
+      const url = await uploadStoryFile(file, user.id);
+      if (!url) {
+        alert("Caricamento storia non riuscito. Verifica che il bucket 'stories' esista su Supabase.");
+        return;
+      }
+      const kind = file.type.startsWith("video/") ? "video" : "image";
+      const created = await createStory(
+        { id: user.id, name: user.name, avatar: user.avatar },
+        url,
+        kind
+      );
+      if (created) setStories((prev) => [created, ...prev]);
+    } finally {
+      setStoryUploading(false);
+    }
   };
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -97,6 +129,8 @@ export default function Home() {
 
   const renderChat = () => {
     const filteredChats = MOCK_CHATS.filter(chat => {
+      // Nascondi le chat 1-a-1 con utenti bloccati
+      if (!chat.isGroup && blockedIds.includes(chat.participants[0])) return false;
       const chatName = chat.isGroup
         ? chat.name
         : MOCK_USERS.find(u => u.id === chat.participants[0])?.name || "";
@@ -146,51 +180,64 @@ export default function Home() {
   };
 
   const renderStories = () => {
-    const filteredStories = MOCK_STORIES.filter(story => {
-      const author = MOCK_USERS.find(u => u.id === story.userId);
-      return author?.name.toLowerCase().includes(searchQuery.toLowerCase());
-    });
+    // Nascondi le storie pubblicate da utenti bloccati
+    const visibleStories = stories.filter((s) => !blockedIds.includes(s.user_id));
+    const filteredStories = visibleStories.filter((story) =>
+      story.user_name.toLowerCase().includes(searchQuery.toLowerCase())
+    );
 
     return (
       <div className="flex flex-col h-full bg-background">
         <div className="flex gap-4 overflow-x-auto p-4 pb-4 no-scrollbar border-b border-border/50 bg-card">
           <div className="flex flex-col items-center gap-1 shrink-0">
-            <div className="w-16 h-16 rounded-full border-2 border-dashed border-border flex items-center justify-center relative bg-muted cursor-pointer" onClick={() => storyInputRef.current?.click()}>
+            <div className="w-16 h-16 rounded-full border-2 border-dashed border-border flex items-center justify-center relative bg-muted cursor-pointer" onClick={() => !storyUploading && storyInputRef.current?.click()}>
               <Avatar className="w-14 h-14"><AvatarImage src={user?.avatar} /></Avatar>
               <div className="absolute bottom-0 right-0 w-5 h-5 bg-primary rounded-full flex items-center justify-center border-2 border-background"><Plus className="w-3 h-3 text-primary-foreground" /></div>
             </div>
-            <span className="text-[12px] text-foreground mt-1 font-medium">La tua storia</span>
+            <span className="text-[12px] text-foreground mt-1 font-medium">{storyUploading ? "Caricamento…" : "La tua storia"}</span>
           </div>
-          {filteredStories.map((story: any) => {
-            const author = MOCK_USERS.find(u => u.id === story.userId);
-            return (
-              <Link key={story.id} href={`/stories/${story.id}`}>
-                <div className="flex flex-col items-center gap-1 shrink-0 cursor-pointer group active:scale-95 transition-transform">
-                  <div className={`p-[2px] rounded-full ${story.viewed ? 'bg-border' : 'bg-primary neon-glow-sm'}`}>
-                    <div className="w-[60px] h-[60px] rounded-full border-2 border-background overflow-hidden bg-muted"><img src={story.imageUrl} alt={author?.name} className="w-full h-full object-cover" /></div>
+          {filteredStories.map((story) => (
+            <Link key={story.id} href={`/stories/${story.id}`}>
+              <div className="flex flex-col items-center gap-1 shrink-0 cursor-pointer group active:scale-95 transition-transform">
+                <div className="p-[2px] rounded-full bg-primary neon-glow-sm">
+                  <div className="w-[60px] h-[60px] rounded-full border-2 border-background overflow-hidden bg-muted">
+                    {story.media_kind === "video" ? (
+                      <video src={story.media_url} className="w-full h-full object-cover" muted playsInline />
+                    ) : (
+                      <img src={story.media_url} alt={story.user_name} className="w-full h-full object-cover" />
+                    )}
                   </div>
-                  <span className="text-[12px] text-foreground mt-1 font-medium">{author?.name}</span>
                 </div>
-              </Link>
-            );
-          })}
+                <span className="text-[12px] text-foreground mt-1 font-medium">{story.user_name}</span>
+              </div>
+            </Link>
+          ))}
         </div>
         <div className="flex-1 overflow-y-auto p-4 space-y-6">
           <h3 className="font-semibold text-lg text-foreground mb-2">Aggiornamenti</h3>
-          <div className="grid grid-cols-2 gap-4">
-            {filteredStories.map((story: any) => {
-              const author = MOCK_USERS.find(u => u.id === story.userId) || user;
-              return (
+          {filteredStories.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nessuna storia attiva nelle ultime 24 ore. Pubblica la prima!</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-4">
+              {filteredStories.map((story) => (
                 <Link key={story.id} href={`/stories/${story.id}`}>
                   <div className="relative aspect-[3/4] rounded-2xl overflow-hidden cursor-pointer group shadow-sm bg-black">
-                    {story.type === 'video' ? <video src={story.imageUrl} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 pointer-events-none" /> : <img src={story.imageUrl} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />}
+                    {story.media_kind === "video" ? (
+                      <video src={story.media_url} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 pointer-events-none" muted playsInline />
+                    ) : (
+                      <img src={story.media_url} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                    <div className="absolute bottom-3 left-3 flex items-center gap-2"><Avatar className="w-6 h-6 border border-white/20"><AvatarImage src={author?.avatar} /></Avatar><span className="text-xs font-medium text-white">{author?.name}</span></div>
+                    <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/40 text-[10px] text-white">{timeAgo(story.created_at)}</div>
+                    <div className="absolute bottom-3 left-3 flex items-center gap-2">
+                      <Avatar className="w-6 h-6 border border-white/20"><AvatarImage src={story.user_avatar || undefined} /><AvatarFallback>{story.user_name[0]}</AvatarFallback></Avatar>
+                      <span className="text-xs font-medium text-white">{story.user_name}</span>
+                    </div>
                   </div>
                 </Link>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -215,7 +262,13 @@ export default function Home() {
   };
 
   const renderContacts = () => {
-    const filteredUsers = contacts.filter(u => u.id !== user?.id && u.name.toLowerCase().includes(searchQuery.toLowerCase()));
+    // Esclude utente corrente e utenti bloccati dalla rubrica
+    const filteredUsers = contacts.filter(u =>
+      u.id !== user?.id &&
+      !blockedIds.includes(u.id) &&
+      u.name.toLowerCase().includes(searchQuery.toLowerCase())
+    );
+    const blockedContacts = contacts.filter(u => blockedIds.includes(u.id));
     const grouped = filteredUsers.reduce((acc, curr) => {
       const letter = curr.name[0].toUpperCase();
       if (!acc[letter]) acc[letter] = [];
@@ -259,7 +312,23 @@ export default function Home() {
             </div>
           </div>
         )}
-        {blockedIds.length > 0 && <div className="rounded-3xl border border-border bg-card p-4"><p className="font-semibold mb-2">BloccatI</p><p className="text-sm text-muted-foreground">Hai {blockedIds.length} utenti bloccati.</p></div>}
+        {blockedIds.length > 0 && (
+          <div className="rounded-3xl border border-border bg-card p-4">
+            <p className="font-semibold mb-3">Bloccati ({blockedIds.length})</p>
+            <div className="flex flex-col">
+              {blockedContacts.map(u => (
+                <div key={u.id} className="flex items-center gap-3 py-2 border-b border-border/40 last:border-b-0">
+                  <Avatar className="w-9 h-9"><AvatarImage src={u.avatar} /><AvatarFallback>{u.name[0]}</AvatarFallback></Avatar>
+                  <div className="flex-1 min-w-0"><p className="font-medium text-foreground text-[15px] truncate">{u.name}</p><p className="text-[12px] text-muted-foreground truncate">Bloccato</p></div>
+                  <Button size="sm" variant="ghost" className="text-primary" onClick={() => unblockUser(u.id)}>Sblocca</Button>
+                </div>
+              ))}
+              {blockedContacts.length === 0 && (
+                <p className="text-sm text-muted-foreground">Hai bloccato {blockedIds.length} utenti non presenti in rubrica.</p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   };

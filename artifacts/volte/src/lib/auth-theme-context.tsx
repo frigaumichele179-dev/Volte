@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { supabase, isSupabaseConfigured } from "./supabase";
+import { fetchBlocked, addBlock, removeBlock, subscribeBlocked } from "./blocked";
 
 export type Theme = "green" | "pink" | "blue";
 export type ThemeMode = "light" | "dark";
@@ -19,8 +20,8 @@ interface AppContextType {
   setTheme: (theme: Theme) => void;
   setThemeMode: (mode: ThemeMode) => void;
   updateUserAvatar: (avatar: string) => void;
-  blockUser: (id: string) => void;
-  unblockUser: (id: string) => void;
+  blockUser: (id: string) => Promise<void>;
+  unblockUser: (id: string) => Promise<void>;
   isBlocked: (id: string) => boolean;
   loginAsGuest: () => void;
   logout: () => void;
@@ -35,48 +36,71 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
 
   useEffect(() => {
-    // Load theme color
     const savedTheme = localStorage.getItem("volte-theme") as Theme;
     if (savedTheme && ["green", "pink", "blue"].includes(savedTheme)) {
       setTheme(savedTheme);
     }
-    
-    // Load theme mode
+
     const savedMode = localStorage.getItem("volte-theme-mode") as ThemeMode;
     if (savedMode && ["light", "dark"].includes(savedMode)) {
       setThemeMode(savedMode);
     }
 
-    // Load mock user
     const savedUser = localStorage.getItem("volte-user");
     if (savedUser) {
       try {
         setUser(JSON.parse(savedUser));
       } catch (e) {}
     }
-
-    // Load blocked ids
-    const savedBlocked = localStorage.getItem("volte-blocked");
-    if (savedBlocked) {
-      try {
-        const parsed = JSON.parse(savedBlocked);
-        if (Array.isArray(parsed)) setBlockedIds(parsed);
-      } catch (e) {}
-    }
   }, []);
 
-  const persistBlocked = (ids: string[]) => {
-    setBlockedIds(ids);
-    localStorage.setItem("volte-blocked", JSON.stringify(ids));
+  // Cache locale per i bloccati legata all'utente corrente, così la UI
+  // risponde subito all'avvio anche prima che arrivi la fetch da Supabase.
+  useEffect(() => {
+    if (!user?.id) {
+      setBlockedIds([]);
+      return;
+    }
+    const cacheKey = `volte-blocked-${user.id}`;
+    const cached = localStorage.getItem(cacheKey);
+    if (cached) {
+      try {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) setBlockedIds(parsed);
+      } catch {}
+    }
+
+    let cancelled = false;
+    const refresh = async () => {
+      const ids = await fetchBlocked(user.id);
+      if (cancelled) return;
+      setBlockedIds(ids);
+      localStorage.setItem(cacheKey, JSON.stringify(ids));
+    };
+    refresh();
+    const unsub = subscribeBlocked(user.id, refresh);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [user?.id]);
+
+  const blockUser = async (id: string) => {
+    if (!user?.id || blockedIds.includes(id) || id === user.id) return;
+    const next = [...blockedIds, id];
+    setBlockedIds(next);
+    localStorage.setItem(`volte-blocked-${user.id}`, JSON.stringify(next));
+    await addBlock(user.id, id);
   };
 
-  const blockUser = (id: string) => {
-    if (blockedIds.includes(id)) return;
-    persistBlocked([...blockedIds, id]);
+  const unblockUser = async (id: string) => {
+    if (!user?.id) return;
+    const next = blockedIds.filter((b) => b !== id);
+    setBlockedIds(next);
+    localStorage.setItem(`volte-blocked-${user.id}`, JSON.stringify(next));
+    await removeBlock(user.id, id);
   };
-  const unblockUser = (id: string) => {
-    persistBlocked(blockedIds.filter((b) => b !== id));
-  };
+
   const isBlocked = (id: string) => blockedIds.includes(id);
 
   useEffect(() => {
@@ -97,7 +121,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [themeMode]);
 
   const updateUserAvatar = (avatar: string) => {
-    setUser(prev => {
+    setUser((prev) => {
       if (!prev) return prev;
       const updated = { ...prev, avatar };
       localStorage.setItem("volte-user", JSON.stringify(updated));
@@ -138,4 +162,3 @@ export function useApp() {
   }
   return context;
 }
-

@@ -64,9 +64,13 @@ export default function ChatView({ id }: { id: string }) {
     ? undefined
     : MOCK_USERS.find((u) => u.id === chat.participants[0])?.avatar;
 
+  const otherUserId = chat.isGroup ? null : chat.participants[0];
+  const isChatBlocked = !!(otherUserId && isBlocked(otherUserId));
+
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim()) return;
+    if (isChatBlocked) return;
 
     const newMsg = {
       id: crypto.randomUUID(),
@@ -88,6 +92,7 @@ export default function ChatView({ id }: { id: string }) {
   };
 
   const startRecording = async () => {
+    if (isChatBlocked) return;
     if (typeof navigator === 'undefined' || !navigator.mediaDevices) {
       alert("Microfono non disponibile su questo dispositivo.");
       return;
@@ -199,6 +204,7 @@ export default function ChatView({ id }: { id: string }) {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'video' | 'pdf') => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (isChatBlocked) { e.target.value = ''; return; }
 
     const objectUrl = URL.createObjectURL(file);
     
@@ -479,7 +485,20 @@ export default function ChatView({ id }: { id: string }) {
 
       {/* Composer */}
       <div className="p-2 bg-card border-t border-border shrink-0">
-        <form onSubmit={handleSendText} className="flex items-end gap-2">
+        {isChatBlocked && (
+          <div className="mb-2 mx-1 px-3 py-2 rounded-xl bg-destructive/10 text-destructive text-[13px] flex items-center gap-2">
+            <Ban className="w-4 h-4 shrink-0" />
+            <span className="flex-1">Hai bloccato {chatName}. Sblocca dal menu in alto per inviare messaggi.</span>
+            {otherUserId && (
+              <Button type="button" size="sm" variant="ghost" className="h-7 text-destructive hover:bg-destructive/15" onClick={() => unblockUser(otherUserId)}>
+                Sblocca
+              </Button>
+            )}
+          </div>
+        )}
+        <form onSubmit={handleSendText} className={`flex items-end gap-2 ${isChatBlocked ? "opacity-50 pointer-events-none" : ""}`} aria-disabled={isChatBlocked}>
+          <fieldset disabled={isChatBlocked} className="contents">
+
           
           <Popover open={isAttachmentOpen} onOpenChange={setIsAttachmentOpen}>
             <PopoverTrigger asChild>
@@ -605,6 +624,7 @@ export default function ChatView({ id }: { id: string }) {
               {isRecording ? <Square className="w-5 h-5 fill-current" /> : <Mic className="w-5 h-5" />}
             </Button>
           )}
+          </fieldset>
         </form>
       </div>
     </div>
