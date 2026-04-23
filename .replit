@@ -34,5 +34,5 @@ externalPort = 80
 [userenv]
 
 [userenv.shared]
-VITE_SUPABASE_URL = "sb_publishable__Lf83ex41kf7sg6JZwbqiw_v38t8D4_"
-VITE_SUPABASE_ANON_KEY = "db.clbsvgxlplncxkyaleqo.supabase.co"
+"VITE_SUPABASE_ANON_KEY " = "sb_publishable__Lf83ex41kf7sg6JZwbqiw_v38t8D4_"
+"VITE_SUPABASE_URL " = "https://clbsmscvshlrdemuwkwa.supabase.co"
