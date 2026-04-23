@@ -9,7 +9,6 @@ export type User = {
   id: string;
   name: string;
   avatar: string;
-  isGuest?: boolean;
 };
 
 interface AppContextType {
@@ -23,11 +22,28 @@ interface AppContextType {
   blockUser: (id: string) => Promise<void>;
   unblockUser: (id: string) => Promise<void>;
   isBlocked: (id: string) => boolean;
-  loginAsGuest: () => void;
+  loginUser: (u: User) => void;
   logout: () => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
+
+const DEFAULT_AVATAR = "/images/avatar4.png";
+
+function userFromSession(session: any): User | null {
+  const u = session?.user;
+  if (!u) return null;
+  const meta = u.user_metadata || {};
+  const name =
+    meta.name ||
+    meta.full_name ||
+    (typeof u.email === "string" ? u.email.split("@")[0] : "Utente");
+  return {
+    id: u.id,
+    name,
+    avatar: meta.avatar_url || DEFAULT_AVATAR,
+  };
+}
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -52,10 +68,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setUser(JSON.parse(savedUser));
       } catch (e) {}
     }
+
+    if (isSupabaseConfigured && supabase) {
+      supabase.auth.getSession().then(({ data }) => {
+        const u = userFromSession(data.session);
+        if (u) {
+          setUser(u);
+          localStorage.setItem("volte-user", JSON.stringify(u));
+        }
+      });
+      const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+        const u = userFromSession(session);
+        if (u) {
+          setUser(u);
+          localStorage.setItem("volte-user", JSON.stringify(u));
+        } else {
+          setUser(null);
+          localStorage.removeItem("volte-user");
+        }
+      });
+      return () => {
+        sub.subscription.unsubscribe();
+      };
+    }
   }, []);
 
-  // Cache locale per i bloccati legata all'utente corrente, così la UI
-  // risponde subito all'avvio anche prima che arrivi la fetch da Supabase.
+  // Cache locale per i bloccati legata all'utente corrente.
   useEffect(() => {
     if (!user?.id) {
       setBlockedIds([]);
@@ -129,15 +167,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const loginAsGuest = () => {
-    const guestUser: User = {
-      id: "guest_" + Math.random().toString(36).substr(2, 9),
-      name: "Ospite",
-      avatar: "/images/avatar4.png",
-      isGuest: true,
-    };
-    setUser(guestUser);
-    localStorage.setItem("volte-user", JSON.stringify(guestUser));
+  const loginUser = (u: User) => {
+    setUser(u);
+    localStorage.setItem("volte-user", JSON.stringify(u));
   };
 
   const logout = () => {
@@ -149,7 +181,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AppContext.Provider value={{ user, theme, themeMode, blockedIds, setTheme, setThemeMode, updateUserAvatar, blockUser, unblockUser, isBlocked, loginAsGuest, logout }}>
+    <AppContext.Provider value={{ user, theme, themeMode, blockedIds, setTheme, setThemeMode, updateUserAvatar, blockUser, unblockUser, isBlocked, loginUser, logout }}>
       {children}
     </AppContext.Provider>
   );

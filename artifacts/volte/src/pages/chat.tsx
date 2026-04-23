@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { MOCK_USERS, MOCK_CHATS } from "@/lib/mock-data";
 import { useApp } from "@/lib/auth-theme-context";
-import { ChevronLeft, Send, CheckCheck, Paperclip, FileText, Camera, Video as VideoIcon, X, Mic, Square, Trash2, Play, Pause, MoreVertical, Ban } from "lucide-react";
+import { ChevronLeft, Send, CheckCheck, Paperclip, FileText, Camera, Video as VideoIcon, X, Mic, Square, Trash2, Play, Pause, MoreVertical, Ban, Eraser } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -12,7 +12,23 @@ export default function ChatView({ id }: { id: string }) {
   const [, setLocation] = useLocation();
   const { user, blockUser, unblockUser, isBlocked } = useApp();
   const chat = MOCK_CHATS.find((c) => c.id === id);
-  const [messages, setMessages] = useState(chat?.messages || []);
+  const storageKey = user?.id ? `volte-chat-${user.id}-${id}` : null;
+  const [messages, setMessages] = useState<any[]>(() => {
+    if (typeof window === "undefined") return chat?.messages || [];
+    const key = user?.id ? `volte-chat-${user.id}-${id}` : null;
+    if (key) {
+      const cached = localStorage.getItem(key);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) return parsed;
+        } catch {}
+      }
+      // chiave "cancellata" esplicitamente: lista vuota
+      if (localStorage.getItem(key + "-cleared") === "1") return [];
+    }
+    return chat?.messages || [];
+  });
   const [inputText, setInputText] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -41,7 +57,20 @@ export default function ChatView({ id }: { id: string }) {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+    if (storageKey) {
+      localStorage.setItem(storageKey, JSON.stringify(messages));
+      if (messages.length > 0) localStorage.removeItem(storageKey + "-cleared");
+    }
+  }, [messages, storageKey]);
+
+  const handleClearChat = () => {
+    if (!confirm(`Cancellare tutti i messaggi con ${chatName}?`)) return;
+    setMessages([]);
+    if (storageKey) {
+      localStorage.setItem(storageKey, "[]");
+      localStorage.setItem(storageKey + "-cleared", "1");
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -428,6 +457,13 @@ export default function ChatView({ id }: { id: string }) {
                   <Ban className="w-4 h-4 mr-3" /> Blocca {chatName}
                 </Button>
               )}
+              <Button
+                variant="ghost"
+                className="w-full justify-start font-normal h-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={handleClearChat}
+              >
+                <Eraser className="w-4 h-4 mr-3" /> Cancella chat
+              </Button>
             </PopoverContent>
           </Popover>
         )}

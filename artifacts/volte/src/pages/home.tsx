@@ -356,7 +356,6 @@ export default function Home() {
                 <div className="flex flex-col items-center mb-8">
                   <Avatar className="w-24 h-24 mb-4 border-2 border-primary cursor-pointer relative group" onClick={() => profileInputRef.current?.click()}><AvatarImage src={user?.avatar} /><div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"><Camera className="w-6 h-6 text-white" /></div></Avatar>
                   <h2 className="text-xl font-bold text-foreground">{user?.name}</h2>
-                  {user?.isGuest && <span className="px-2 py-0.5 bg-muted rounded text-xs font-medium mt-1">Ospite</span>}
                 </div>
                 <div className="space-y-6">
                   <div>
